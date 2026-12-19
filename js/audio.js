@@ -102,7 +102,7 @@
 
   /* ---- footsteps ---- */
   A.step = function (kind, surf) {
-    if (!A.ok) return; const t = c.currentTime, v = kind === 'run' ? 1.0 : kind === 'crouch' ? 0.16 : 0.62, d = A.sfx;
+    if (!A.ok) return; const t = c.currentTime, v = kind === 'run' ? 1.15 : kind === 'crouch' ? 0.2 : 0.8, d = A.sfx;
     if (surf === 'tile') { nz(t, 0.035, v, 'bandpass', 1900 + R() * 500, 2, d); osc('triangle', 620, 380, t, 0.04, v * 0.6, d); nz(t, 0.014, v * 0.6, 'highpass', 4200, 0.7, d); }
     else if (surf === 'stone') { nz(t, 0.05, v * 1.2, 'bandpass', 1300 + R() * 300, 1.2, d); osc('triangle', 480, 260, t, 0.05, v * 0.6, d); osc('triangle', 170, 95, t, 0.07, v * 0.3, d); }
     else if (surf === 'concrete') { nz(t, 0.06, v * 1.2, 'bandpass', 1050 + R() * 300, 0.8, d); nz(t, 0.09, v * 0.4, 'highpass', 3000, 0.7, d); osc('triangle', 420, 240, t, 0.05, v * 0.5, d); }
@@ -119,7 +119,9 @@
 
   /* ---- doors and things ---- */
   A.door = function (x, z, open, occ) {
-    if (!A.ok) return; const t = c.currentTime, d = x === undefined ? A.sfx : place(x, z, occ, 1.5).node;
+    if (!A.ok) return; const t = c.currentTime; let d;
+    if (x === undefined) { d = c.createGain(); d.gain.value = 1.7; d.connect(A.sfx); const s = c.createGain(); s.gain.value = 0.3; d.connect(s); s.connect(A.rev); }     // her own hand on the door: close and clear
+    else d = place(x, z, occ, 2).node;
     nz(t, 0.022, 0.8, 'highpass', 3000, 0.7, d); osc('square', 1400, 700, t, 0.03, 0.45, d);                      // handle
     if (open) creak(t + 0.04, 0.8, 1.1, d, 160 + R() * 50);
     else {

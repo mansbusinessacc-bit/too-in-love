@@ -755,6 +755,16 @@
     c.fov = half * 2; c.updateProjectionMatrix();
     this.focal = (h / 2) / Math.tan(half * Math.PI / 180);          // pixels per metre at one metre
   };
+  // send every picture to the graphics card while the loading screen is still up, so no room stutters on first sight
+  V.warm = function () {
+    const r = this.renderer; if (!r.initTexture) return 0;
+    let n = 0; const seen = new Set();
+    this.scene.traverse(o => {
+      const ms = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      for (const m of ms) for (const k of ['map', 'emissiveMap']) { const t = m[k]; if (t && t.image && !seen.has(t)) { seen.add(t); try { r.initTexture(t); n++; } catch (e) { /* uploaded on first use instead */ } } }
+    });
+    return n;
+  };
   V.syncCam = function () { const c = this.camera; c.updateMatrixWorld(); c.matrixWorldInverse.copy(c.matrixWorld).invert(); };
   // world point -> [x, y] on the stage in pixels and its depth in metres (call syncCam first)
   V.project = function (x, y, z) {

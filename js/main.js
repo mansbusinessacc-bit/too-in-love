@@ -78,6 +78,7 @@
       applySettings(); resize();
       view.setCamera(SLV.START.x, 1.6, SLV.START.z, SLV.START.yaw, 0);
       try { view.renderer.compile(view.scene, view.camera); } catch (e) { /* compile lazily */ }
+      try { view.warm(); } catch (e) { /* textures upload on first use */ }
       view.frame(0, 0.016, mView(), null);
       UI.init(assets); bindUI();
       progress(100, 'Готово');

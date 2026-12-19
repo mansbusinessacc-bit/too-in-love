@@ -39,7 +39,7 @@
   const when = e => (e && e.timeStamp > 0 ? e.timeStamp : (window.performance && performance.now ? performance.now() : Date.now()));
   I.joyR = function () { const s = ST(); return clamp(Math.min(s.W, s.H) * 0.14, 46, 84); };
   I.requestLock = function () {
-    if (this.touchMode || this.locked || this.lockFailed || !this.el.requestPointerLock) return;
+    if (this.locked || this.lockFailed || !this.el.requestPointerLock) return;
     try { const r = this.el.requestPointerLock(); if (r && r.catch) r.catch(() => { this.lockFailed = true; }); } catch (err) { this.lockFailed = true; }
   };
   I.down = function (e) {
@@ -95,7 +95,7 @@
     j.classList.toggle('run', this.runOn);
   };
   I.hideJoy = function () { if (this.joyEl) this.joyEl.style.display = 'none'; };
-  I.lock = function () { this.requestLock(); };
+  I.lock = function () { if (!this.touchMode) this.requestLock(); };       // a mouse click asks for the lock by itself, even on a touch laptop
   I.unlock = function () { if (document.pointerLockElement && document.exitPointerLock) try { document.exitPointerLock(); } catch (e) { /* ignore */ } };
   I.take = function (k) { const v = !!this.pressed[k]; this.pressed[k] = false; return v; };
   I.press = function (k) { this.pressed[k] = true; };
