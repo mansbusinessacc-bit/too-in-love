@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Слишком влюблён</title>
+<meta name="claude:search" content="Слишком влюблён — 3D хоррор-игра от первого лица в духе Granny и Baldi: героиня пять ночей сбегает из тёмного дома, где её ищет слишком влюблённый парень с огромной вилкой и ножом. Нужно прятаться, красться под колокольчиками, обыскивать комоды, собирать страницы дневника, отвечать на вопросы в записках, а потом либо открыть три замка на входной двери, либо заварить противоядие. Несколько концовок, играется на телефоне и компьютере.">
+<meta name="theme-color" content="#0b0610">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Cinzel:wght@500;700&family=Rubik+Wet+Paint&family=Rubik:ital,wght@0,400;0,500;0,700;0,900;1,400&display=swap" rel="stylesheet">
+<style>
+:root{--vw:1vw;--vh:1vh;color-scheme:dark;--night:#0b0610;--plum:#1c0a1a;--red:#ff2d55;--rose:#ff8fb1;--paper:#f3e6d3;--ink:#f7eee8;--muted:#bfa7b2;--sa-t:env(safe-area-inset-top,0px);--sa-r:env(safe-area-inset-right,0px);--sa-b:env(safe-area-inset-bottom,0px);--sa-l:env(safe-area-inset-left,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.5 Rubik,"Segoe UI",Arial,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;touch-action:none}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;touch-action:manipulation}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
+.btn{min-height:50px;padding:12px 26px;border-radius:10px;background:var(--red);color:#fff;font-weight:700;font-size:18px;box-shadow:0 5px 0 #8c0f2c,0 10px 30px rgba(255,45,85,.3);transition:transform .12s}
+.btn:active{transform:translateY(4px);box-shadow:0 1px 0 #8c0f2c}
+.btn.ghost{background:rgba(10,5,12,.55);box-shadow:inset 0 0 0 2px rgba(255,143,177,.45);color:var(--ink);font-weight:500}
+.btn[disabled]{opacity:.4;pointer-events:none}
+.wet{font-family:"Rubik Wet Paint",Rubik,sans-serif;font-weight:400;letter-spacing:.02em}
+.hand{font-family:Caveat,"Segoe Print",cursive}
+#stage{position:fixed;left:0;top:0;width:100%;height:100%;overflow:hidden;transform-origin:0 0}
+.screen{position:fixed;inset:0;display:none;z-index:20}
+.screen.on{display:flex}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div id="stage">
+<style>
+#loading{position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#050307}
+#loading .bar{width:min(320px,calc(var(--vw)*70));height:4px;background:rgba(255,255,255,.1);overflow:hidden}
+#loading .bar i{display:block;height:100%;width:3%;background:var(--red);transition:width .25s}
+#loading p{margin:0;color:var(--muted);font-size:15px}
+#loadGo{display:none}
+#loading.ready .bar,#loading.ready p{display:none}#loading.ready #loadGo{display:block;animation:breath 1.6s ease-in-out infinite}
+@keyframes breath{50%{transform:scale(1.05)}}
+#splash{background:#000;align-items:center;justify-content:center;flex-direction:column;gap:14px;z-index:80}
+#splash svg{width:min(120px,calc(var(--vw)*22));opacity:0;animation:logoIn 3.4s ease both}
+#splash b{font:700 clamp(22px,calc(var(--vw)*5.4),52px)/1 Cinzel,Georgia,serif;letter-spacing:.32em;margin-right:-.32em;color:#f3e6d3;opacity:0;animation:logoIn 3.4s .25s ease both}
+#splash i{font:400 clamp(12px,calc(var(--vw)*1.6),16px) Rubik,sans-serif;letter-spacing:.5em;margin-right:-.5em;color:#8f7d86;font-style:normal;opacity:0;animation:logoIn 3.2s .9s ease both}
+#splash hr{width:min(420px,calc(var(--vw)*60));border:0;height:1px;margin:2px 0;background:linear-gradient(90deg,transparent,#c4122f,transparent);opacity:0;animation:logoIn 3.4s .5s ease both}
+@keyframes logoIn{0%{opacity:0;transform:translateY(8px);filter:blur(6px)}22%,78%{opacity:1;transform:none;filter:none}100%{opacity:0}}
+</style>
+<div id="loading"><div class="bar"><i id="loadBar"></i></div><p id="loadTxt">Загрузка…</p><button id="loadGo" class="btn">Начать</button></div>
+<section id="splash" class="screen">
+  <svg viewBox="0 0 120 120" aria-hidden="true"><path d="M60 104C22 76 10 58 10 40 10 24 22 12 37 12c10 0 18 5 23 14 5-9 13-14 23-14 15 0 27 12 27 28 0 18-12 36-50 64z" fill="none" stroke="#c4122f" stroke-width="4"/><g fill="#f3e6d3"><rect x="56.5" y="50" width="7" height="46" rx="3"/><rect x="45" y="28" width="4" height="24" rx="2"/><rect x="53" y="28" width="4" height="24" rx="2"/><rect x="63" y="28" width="4" height="24" rx="2"/><rect x="71" y="28" width="4" height="24" rx="2"/><rect x="45" y="46" width="30" height="8" rx="4"/></g></svg>
+  <b>MANSUR PRODUCTION</b><hr><i>PRESENTS</i>
+</section>
+
+<canvas id="gl" aria-label="Игра"></canvas>
+<style>
+#gl{position:fixed;inset:0;width:100%;height:100%;display:block;background:#04050a}
+#gl.retro{image-rendering:pixelated}
+#shade{position:fixed;inset:0;pointer-events:none;z-index:2;background:radial-gradient(ellipse 75% 70% at 50% 50%,rgba(0,0,0,0) 55%,rgba(0,0,0,.6) 100%)}
+#grain{position:fixed;inset:-40px;pointer-events:none;z-index:3;opacity:.07;background-size:128px 128px;animation:grain .5s steps(4) infinite}
+@keyframes grain{25%{transform:translate(-17px,11px)}50%{transform:translate(13px,-23px)}75%{transform:translate(-9px,-14px)}}
+#vig{position:fixed;inset:0;pointer-events:none;z-index:3;opacity:0;background:radial-gradient(ellipse at center,rgba(0,0,0,0) 45%,rgba(160,0,30,.75) 100%)}
+#flash{position:fixed;inset:0;pointer-events:none;z-index:4;opacity:0;background:#ff1a40;transition:opacity .5s}
+#fade{position:fixed;inset:0;pointer-events:none;z-index:15;opacity:0;background:#fff;transition:opacity 1.8s}
+#black{position:fixed;inset:0;pointer-events:none;z-index:14;opacity:0;background:#000;transition:opacity .5s}
+#am{position:fixed;left:0;right:0;bottom:10%;z-index:13;margin:0;text-align:center;font-size:clamp(70px,calc(var(--vw)*18),170px);line-height:1;color:#fff;text-shadow:0 0 30px #ff2d55,0 6px 0 #6a0014;pointer-events:none;display:none}
+#am.on{display:block;animation:pop .45s both}
+@keyframes pop{from{transform:scale(3);opacity:0}to{transform:scale(1);opacity:1}}
+#hideOv{position:fixed;inset:0;pointer-events:none;z-index:2;display:none}
+#hideOv.wardrobe{display:block;background:radial-gradient(ellipse 60% 55% at 50% 50%,rgba(0,0,0,0) 40%,rgba(8,4,2,.95) 100%),repeating-linear-gradient(180deg,rgba(14,8,5,.97) 0 26px,rgba(14,8,5,.15) 26px 40px)}
+#hideOv.bed{display:block;background:linear-gradient(180deg,#0b0705 0 30%,rgba(11,7,5,.85) 33%,rgba(0,0,0,0) 38%),radial-gradient(ellipse 80% 50% at 50% 80%,rgba(0,0,0,0) 40%,rgba(0,0,0,.8) 100%)}
+#hideOv.bed::after{content:"";position:absolute;left:0;right:0;top:30%;height:9%;background:repeating-linear-gradient(90deg,rgba(150,50,80,.85) 0 7px,rgba(110,30,60,.9) 7px 13px);clip-path:polygon(0 0,100% 0,100% 60%,95% 100%,90% 60%,85% 100%,80% 60%,75% 100%,70% 60%,65% 100%,60% 60%,55% 100%,50% 60%,45% 100%,40% 60%,35% 100%,30% 60%,25% 100%,20% 60%,15% 100%,10% 60%,5% 100%,0 60%)}
+#hideOv.curtain{display:block;background:linear-gradient(90deg,rgba(200,225,235,.82) 0 36%,rgba(200,225,235,.15) 44% 56%,rgba(200,225,235,.82) 64%),repeating-linear-gradient(90deg,rgba(0,0,0,.18) 0 12px,rgba(255,255,255,.06) 12px 30px)}
+#touch{position:fixed;inset:0;z-index:5;touch-action:none;display:none}
+#touch.on{display:block}
+#joy{position:fixed;z-index:6;width:120px;height:120px;margin:-60px 0 0 -60px;border-radius:50%;border:2px solid rgba(255,255,255,.35);background:rgba(255,255,255,.06);pointer-events:none;display:none}
+#joy i{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.55)}
+#joy.run{border-color:var(--red);box-shadow:0 0 22px rgba(255,45,85,.6)}
+#joy.run i{background:var(--red)}
+#cine{position:fixed;inset:0;z-index:16;display:none;pointer-events:none}
+#cine.on{display:block;pointer-events:auto}
+#cine::before,#cine::after{content:"";position:absolute;left:0;right:0;height:calc(var(--vh)*11);background:#000}
+#cine::before{top:0}#cine::after{bottom:0}
+#cineTxt{position:absolute;left:50%;bottom:calc(var(--vh)*14);transform:translateX(-50%);width:min(820px,calc(var(--vw)*88));margin:0;text-align:center;font:italic 400 clamp(17px,calc(var(--vw)*2.6),25px)/1.4 Rubik,sans-serif;text-shadow:0 2px 8px #000,0 0 2px #000;transition:opacity .5s}
+#cineSkip{position:absolute;right:calc(16px + var(--sa-r));bottom:calc(calc(var(--vh)*2.5) + var(--sa-b));z-index:2;min-height:40px;padding:6px 16px;font-size:14px}
+</style>
+<div id="shade"></div><div id="grain"></div><div id="hideOv"></div><div id="vig"></div><div id="flash"></div><div id="black"></div><div id="fade"></div><h2 id="am" class="wet">АМ!</h2>
+<div id="cine"><p id="cineTxt"></p><button id="cineSkip" class="btn ghost">Пропустить</button></div>
+<div id="touch"></div><div id="joy"><i></i></div>
+
+<style>
+#hud{position:fixed;inset:0;z-index:8;pointer-events:none;display:none}
+#hud.on{display:block}
+#hud button{pointer-events:auto}
+.pill{background:rgba(11,6,16,.62);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);border-radius:10px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+#topL{position:absolute;left:calc(10px + var(--sa-l));top:calc(10px + var(--sa-t));display:flex;flex-direction:column;gap:8px;max-width:min(300px,calc(var(--vw)*46))}
+#nightBox{display:flex;align-items:center;gap:10px;padding:7px 12px}
+#nightBox b{font-weight:700;font-size:15px;white-space:nowrap}
+#lives{display:flex;gap:3px}
+#lives svg{width:15px;height:15px}
+#bracelet{width:34px;height:34px;flex:none}
+#tasks{padding:8px 12px;font-size:13.5px;line-height:1.45;pointer-events:auto}
+#tasks .h{font-weight:700;color:var(--rose);margin:2px 0}
+#tasks .ok{color:#7dffb0}
+#tasks.mini .row{display:none}
+#pauseBtn{position:absolute;right:calc(10px + var(--sa-r));top:calc(10px + var(--sa-t));width:48px;height:48px;border-radius:10px;display:grid;place-items:center}
+#cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:rgba(255,255,255,.7);box-shadow:0 0 4px #000}
+#cross.on{width:14px;height:14px;margin:-7px 0 0 -7px;background:transparent;border:2px solid var(--rose)}
+#prompt{position:absolute;left:50%;top:calc(50% + 34px);transform:translateX(-50%);padding:7px 14px;font-size:16px;font-weight:500;white-space:nowrap;display:none}
+#prompt kbd{display:inline-block;min-width:24px;padding:1px 6px;margin-right:8px;border-radius:6px;background:var(--paper);color:#2a1010;font:700 14px Rubik,sans-serif;text-align:center}
+#prompt.on{display:block}
+#busy{position:absolute;left:50%;top:calc(50% + 30px);transform:translateX(-50%);width:min(240px,calc(var(--vw)*50));padding:8px 12px;text-align:center;font-size:14px;display:none}
+#busy.on{display:block}
+#busy i{display:block;height:6px;margin-top:6px;border-radius:6px;background:rgba(255,255,255,.14);overflow:hidden}
+#busy i b{display:block;height:100%;width:0;background:var(--rose)}
+#sub{position:absolute;left:50%;bottom:calc(92px + var(--sa-b));transform:translateX(-50%);width:min(680px,calc(var(--vw)*86));text-align:center;font-size:clamp(16px,calc(var(--vw)*2.4),21px);font-weight:500;text-shadow:0 2px 6px #000,0 0 2px #000;opacity:0;transition:opacity .3s}
+#sub b{color:var(--red)}
+#sub.on{opacity:1}
+#toast{position:absolute;left:50%;top:calc(10px + var(--sa-t));transform:translate(-50%,-140%);width:min(380px,calc(var(--vw)*60));display:flex;gap:10px;align-items:center;padding:9px 12px;transition:transform .45s cubic-bezier(.2,1.4,.4,1)}
+#toast.on{transform:translate(-50%,0)}
+#toast img{width:40px;height:40px;flex:none;border-radius:50%;background:#2a1020;object-fit:cover}
+#toast small{display:block;color:var(--rose);font-weight:700;font-size:12px}
+#toast span{font-size:14px;line-height:1.3}
+#hint{position:absolute;left:50%;bottom:calc(46px + var(--sa-b));transform:translateX(-50%);padding:8px 16px;font-size:15px;max-width:calc(var(--vw)*86);text-align:center;opacity:0;transition:opacity .4s}
+#hint.on{opacity:1}
+#stam{position:absolute;left:50%;bottom:calc(20px + var(--sa-b));width:min(220px,calc(var(--vw)*40));height:6px;margin-left:calc(min(220px,calc(var(--vw)*40))/-2);border-radius:6px;background:rgba(255,255,255,.12);overflow:hidden;opacity:0;transition:opacity .4s}
+#stam i{display:block;height:100%;background:var(--rose);width:100%}
+#stam.on{opacity:1}#stam.tired i{background:var(--red)}
+#mb{position:absolute;right:calc(14px + var(--sa-r));bottom:calc(18px + var(--sa-b));display:none;grid-template-columns:auto auto;grid-template-areas:"t c" "k a";gap:12px;align-items:end;justify-items:end}
+#mb.on{display:grid}
+#mb button{width:58px;height:58px;border-radius:50%;display:grid;place-items:center;background:rgba(11,6,16,.6);box-shadow:inset 0 0 0 2px rgba(255,255,255,.22);font-size:11px;font-weight:700;line-height:1.1;text-align:center}
+#mb button.on{background:var(--rose);color:#2a0b16;box-shadow:none}
+#mb #bAct{grid-area:a;width:88px;height:88px;background:var(--red);box-shadow:0 0 24px rgba(255,45,85,.55);font-size:13px;padding:6px}
+#mb #bAct[disabled]{opacity:.25;background:rgba(11,6,16,.6);box-shadow:inset 0 0 0 2px rgba(255,255,255,.22)}
+#mb #bCrouch{grid-area:k}#mb #bTorch{grid-area:t}#mb #bCake{grid-area:c}
+#mb button[hidden]{visibility:hidden;display:grid}
+#mb svg{width:26px;height:26px;display:block;margin:0 auto 2px}
+html.portrait #hint{bottom:calc(200px + var(--sa-b))}html.portrait #sub{bottom:calc(250px + var(--sa-b))}html.portrait #stam{bottom:calc(186px + var(--sa-b))}
+html.short #sub{bottom:calc(64px + var(--sa-b));font-size:16px}html.short #hint{bottom:calc(30px + var(--sa-b));font-size:14px;max-width:calc(var(--vw)*52)}html.short #stam{bottom:calc(12px + var(--sa-b))}html.short #tasks{font-size:12px;line-height:1.35;padding:6px 10px}html.short #nightBox{padding:5px 10px}html.short #mb button{width:52px;height:52px}html.short #mb #bAct{width:78px;height:78px}
+</style>
+<div id="hud">
+  <div id="topL">
+    <div id="nightBox" class="pill"><svg id="bracelet" viewBox="0 0 40 40" aria-label="Браслет"><circle cx="20" cy="20" r="13" fill="none" stroke="#6b4a5a" stroke-width="5"/><g id="braceletBeads"></g></svg><b id="nightTxt">Ночь 1</b><span id="lives"></span></div>
+    <div id="tasks" class="pill"></div>
+  </div>
+  <button id="pauseBtn" class="pill" aria-label="Пауза"><svg width="22" height="22" viewBox="0 0 22 22"><rect x="4" y="3" width="5" height="16" rx="2" fill="#f7eee8"/><rect x="13" y="3" width="5" height="16" rx="2" fill="#f7eee8"/></svg></button>
+  <div id="cross"></div>
+  <div id="prompt" class="pill"><kbd>E</kbd><span></span></div>
+  <div id="busy" class="pill"><span></span><i><b></b></i></div>
+  <div id="toast" class="pill"><img id="toastImg" alt=""><div><small>Мансур</small><span id="toastTxt"></span></div></div>
+  <div id="sub"></div>
+  <div id="hint" class="pill"></div>
+  <div id="stam"><i></i></div>
+  <div id="mb">
+    <button id="bTorch" hidden aria-label="Фонарик"><svg viewBox="0 0 26 26"><path d="M9 2h8v6l-2 3v12h-4V11L9 8z" fill="currentColor"/><path d="M13 13v4" stroke="#000" stroke-width="2"/></svg>Свет</button>
+    <button id="bCake" hidden aria-label="Бросить торт"><svg viewBox="0 0 26 26"><rect x="4" y="12" width="18" height="10" rx="2" fill="currentColor"/><rect x="7" y="7" width="12" height="6" rx="2" fill="currentColor" opacity=".8"/><rect x="12" y="2" width="2" height="5" fill="#ffd040"/></svg>Торт</button>
+    <button id="bCrouch" aria-label="Присесть"><svg viewBox="0 0 26 26"><circle cx="13" cy="6" r="3.5" fill="currentColor"/><path d="M8 24l2-8 3-3 3 3 2 8M7 15l6-3 6 3" stroke="currentColor" stroke-width="2.6" fill="none" stroke-linecap="round"/></svg>Присесть</button>
+    <button id="bAct" disabled aria-label="Действие"><span id="bActTxt">Действие</span></button>
+  </div>
+</div>
+
+<style>
+#title{align-items:stretch;background:linear-gradient(90deg,rgba(5,2,6,.92) 0,rgba(5,2,6,.7) 38%,rgba(5,2,6,0) 70%)}
+.t-main{display:flex;flex-direction:column;justify-content:center;gap:14px;padding:calc(18px + var(--sa-t)) calc(24px + var(--sa-r)) calc(18px + var(--sa-b)) calc(max(28px,calc(var(--vw)*5)) + var(--sa-l));max-width:640px}
+.t-main small{font:500 13px Cinzel,Georgia,serif;letter-spacing:.3em;color:#a8949c}
+.t-main h1{margin:0;font-size:clamp(42px,calc(var(--vw)*7.6),96px);line-height:.92;color:var(--red);text-shadow:0 0 34px rgba(255,45,85,.45),0 4px 0 #3a0614}
+.t-main .tag{margin:0;font-size:clamp(15px,calc(var(--vw)*1.9),19px);color:var(--paper);max-width:26em}
+.t-menu{display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin-top:6px}
+.t-menu .btn{min-width:240px;text-align:left}
+.ends{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:13px;flex-wrap:wrap}
+.ends span{padding:4px 10px;border-radius:6px;background:rgba(255,255,255,.07)}
+.ends span.got{background:rgba(255,45,85,.25);color:#fff}
+claude-share{--claude-color:#f7eee8;--claude-background:rgba(10,5,12,.55);--claude-radius:10px;--claude-height:44px;--claude-font-family:Rubik,sans-serif}
+html.portrait #title{background:linear-gradient(180deg,rgba(5,2,6,.9) 0,rgba(5,2,6,.55) 55%,rgba(5,2,6,.1) 100%)}html.portrait .t-main{justify-content:flex-start;padding-top:calc(40px + var(--sa-t))}
+html.tiny .t-main{gap:7px}html.tiny .t-main h1{font-size:clamp(34px,calc(var(--vh)*11),60px)}html.tiny .btn{min-height:42px;padding:8px 20px;font-size:16px}html.tiny .t-main .tag{display:none}html.tiny .t-menu{flex-direction:row;flex-wrap:wrap}html.tiny .t-menu .btn{min-width:0}
+</style>
+<section id="title" class="screen">
+  <div class="t-main">
+    <small>MANSUR PRODUCTION</small>
+    <h1 class="wet">СЛИШКОМ<br>ВЛЮБЛЁН</h1>
+    <p class="tag">Он выпил слишком много любви. Теперь он хочет тебя съесть. Пять ночей, один дом и дневник, в котором спрятана правда.</p>
+    <div class="t-menu">
+      <button id="bPlay" class="btn">Новая игра</button>
+      <button id="bCont" class="btn ghost" hidden>Продолжить</button>
+      <button id="bHow" class="btn ghost">Как играть</button>
+      <button id="bSet" class="btn ghost">Настройки</button>
+      <claude-share></claude-share>
+    </div>
+    <div id="ends" class="ends"></div>
+  </div>
+</section>
+
+<style>
+.panel{margin:auto;width:min(760px,calc(var(--vw)*94));max-height:calc(var(--vh)*92);overflow:auto;padding:22px 24px;border-radius:14px;background:#1a0b18;box-shadow:0 30px 80px rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,143,177,.18);touch-action:pan-y}
+.panel h2{margin:0 0 12px;font-size:clamp(26px,calc(var(--vw)*4),36px);line-height:1.1;color:var(--rose)}
+.panel p{margin:0 0 12px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:14px;margin:14px 0}
+.cols>div{padding:14px;border-radius:10px;background:rgba(255,255,255,.05)}
+.cols h3{margin:0 0 6px;font-size:17px;color:var(--paper)}
+.cols ul{margin:0;padding-left:18px;font-size:15px}
+.row-btns{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}
+.dim{background:rgba(6,3,8,.8);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+#how,#settings{z-index:26}
+.set{display:grid;gap:14px;margin:10px 0}
+.set label{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:12px;align-items:center;font-size:15px}
+.set input[type=range]{width:100%;accent-color:var(--red);height:30px}
+.set select{font:inherit;font-size:16px;padding:8px 10px;border-radius:10px;background:#2a1426;color:var(--ink);border:1px solid rgba(255,143,177,.3)}
+.set input[type=checkbox]{width:26px;height:26px;accent-color:var(--red);justify-self:start}
+.diffs{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px;margin:14px 0}
+.diffs button{text-align:left;padding:18px;border-radius:12px;background:rgba(255,255,255,.05);box-shadow:inset 0 0 0 2px rgba(255,143,177,.25);display:flex;flex-direction:column;gap:6px}
+.diffs button b{font-size:22px;color:var(--paper)}
+.diffs button span{color:var(--muted);font-size:15px}
+.diffs button:hover,.diffs button:focus-visible{box-shadow:inset 0 0 0 3px var(--red)}
+#card{background:#050205;align-items:center;justify-content:center;flex-direction:column;gap:10px;text-align:center;padding:24px}
+#card h2{margin:0;font-size:clamp(48px,calc(var(--vw)*10),96px);color:var(--red);line-height:1}
+#card p{margin:0;max-width:30em;font-size:clamp(17px,calc(var(--vw)*2.4),22px);color:var(--paper)}
+#card small{color:var(--muted);margin-top:14px}
+#pause .panel{max-width:520px}
+#pause .row-btns{flex-direction:column}
+#pause .row-btns .btn{width:100%}
+html.short .panel{padding:12px 18px}html.short .panel h2{font-size:22px;margin-bottom:6px}html.short .set{gap:6px}html.short .set label{font-size:14px}html.short .cols{gap:8px;margin:8px 0}html.short .cols>div{padding:10px}html.short .cols ul{font-size:13.5px}html.short #pause .row-btns{flex-direction:row;margin-top:8px}html.short #pause .row-btns .btn{width:auto;flex:1 1 40%;min-height:40px;padding:6px 12px;font-size:15px}
+</style>
+<section id="how" class="screen dim"><div class="panel">
+  <h2>Как играть</h2>
+  <p>Ты — Аружан. У тебя пять ночей и два пути: <b>сбежать</b> через входную дверь (ключ, код из записок, кусачки) или <b>вылечить Мансура</b> — найти страницы его дневника и заварить противоядие.</p>
+  <div class="cols">
+    <div><h3>Мансур</h3><ul><li>Слышит шаги, бег, двери, скрипучие половицы и колокольчики.</li><li>Пригнись — и пройдёшь тихо, даже под колокольчиками.</li><li>Прячься в шкафах, под кроватью и за шторкой. Увидит, куда залезла, — вытащит.</li><li>Браслет на руке светится, когда он рядом.</li><li>Обыскивай комоды и коробки, но это шумно и небыстро.</li><li>Торт из холодильника можно бросить — он отвлечётся.</li></ul></div>
+    <div><h3>Телефон</h3><ul><li>Левая часть экрана — джойстик. Дотянешь до края — бег.</li><li>Правая часть — обзор.</li><li>Кнопки справа: действие, присесть, фонарик, торт.</li></ul><h3 style="margin-top:12px">Компьютер</h3><ul><li>WASD — ходить, мышь — смотреть</li><li>Shift — бег, C — присесть</li><li>E — действие, F — фонарик</li><li>Q — бросить торт, Esc — пауза</li></ul></div>
+  </div>
+  <div class="row-btns"><button class="btn" data-close>Понятно</button></div>
+</div></section>
+
+<section id="diff" class="screen dim"><div class="panel">
+  <h2>Насколько он голоден?</h2>
+  <div class="diffs">
+    <button id="dEasy"><b>Нежный</b><span>Мансур медленнее и хуже видит в темноте. Для первого свидания.</span></button>
+    <button id="dHard"><b>Голодный</b><span>Как в настоящих хоррорах: быстрый, внимательный и очень голодный.</span></button>
+  </div>
+  <p style="color:var(--muted);font-size:14px;margin:0">Тайники перемешиваются в каждой новой игре.</p>
+  <div class="row-btns"><button class="btn ghost" data-close>Назад</button></div>
+</div></section>
+
+<section id="settings" class="screen dim"><div class="panel">
+  <h2>Настройки</h2>
+  <div class="set">
+    <label for="sSens">Чувствительность обзора<input id="sSens" type="range" min="0.4" max="2.2" step="0.05" value="1"></label>
+    <label for="sBright">Яркость<input id="sBright" type="range" min="0.6" max="1.9" step="0.05" value="1"></label>
+    <label for="sVol">Громкость<input id="sVol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+    <label for="sQual">Графика<select id="sQual"><option value="retro">Ретро (быстрее)</option><option value="normal">Обычная</option><option value="high">Чёткая</option></select></label>
+    <label for="sVoice">Голос Мансура (синтез речи)<input id="sVoice" type="checkbox" checked></label>
+  </div>
+  <div class="row-btns"><button class="btn" data-close>Готово</button></div>
+</div></section>
+
+<section id="card" class="screen"><h2 id="cardH" class="wet"></h2><p id="cardP"></p><small id="cardS">Нажми, чтобы начать</small></section>
+<section id="pause" class="screen dim"><div class="panel">
+  <h2>Пауза</h2>
+  <p id="pauseInfo" style="color:var(--muted)"></p>
+  <div class="row-btns"><button id="pResume" class="btn">Продолжить</button><button id="pDiary" class="btn ghost">Дневник</button><button id="pSet" class="btn ghost">Настройки</button><button id="pHow" class="btn ghost">Как играть</button><button id="pMenu" class="btn ghost">Выйти в меню</button></div>
+</div></section>
+
+<style>
+#modal{align-items:center;justify-content:center;padding:calc(10px + var(--sa-t)) 12px calc(10px + var(--sa-b));z-index:27}
+.note{width:min(560px,calc(var(--vw)*94));max-height:calc(var(--vh)*94);overflow:auto;touch-action:pan-y;padding:20px 22px 18px 44px;border-radius:4px;color:#2a1418;background:repeating-linear-gradient(180deg,transparent 0 31px,rgba(80,120,200,.28) 31px 32px),linear-gradient(90deg,transparent 30px,rgba(230,60,80,.45) 30px 32px,transparent 32px),#fbf3e2;box-shadow:0 30px 70px rgba(0,0,0,.6);transform:rotate(-.6deg);font-family:Caveat,cursive;font-size:clamp(22px,calc(var(--vw)*3),27px);line-height:32px}
+.note p{margin:0 0 6px;white-space:pre-line}
+.note h3{margin:0 0 4px;font:700 15px/32px Rubik,sans-serif;letter-spacing:.08em;color:#a01030}
+.note .cnt{font:500 14px/1.4 Rubik,sans-serif;color:#7a5a50;margin-top:8px}
+.note.diary{background:repeating-linear-gradient(180deg,transparent 0 31px,rgba(120,80,40,.25) 31px 32px),#efe0c4;transform:rotate(.5deg);border-left:10px solid #5a2030}
+.note .digit{display:flex;align-items:center;gap:14px;margin:10px 0;font-family:Rubik,sans-serif;font-size:16px;line-height:1.3}
+.note .digit b{display:grid;place-items:center;width:58px;height:58px;border-radius:10px;background:#2a1418;color:#fbf3e2;font-size:34px;font-family:Rubik,sans-serif}
+.note .q{font-family:Rubik,sans-serif;font-size:17px;line-height:1.35;font-weight:700;margin:12px 0 8px}
+.note .opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:8px}
+.note .opts button{min-height:48px;padding:8px 12px;border-radius:8px;background:#2a1418;color:#fbf3e2;font:500 16px Rubik,sans-serif}
+.note .opts button.right{background:#1f8a52}.note .opts button.wrong{background:#c4122f}
+.note .react{font-family:Rubik,sans-serif;font-size:16px;line-height:1.4;margin:10px 0 0;padding:10px 12px;border-radius:8px;background:rgba(42,20,24,.08)}
+.note .row-btns .btn{font-family:Rubik,sans-serif}
+.pages{display:grid;gap:8px;margin:8px 0}
+.pages button{text-align:left;padding:10px 14px;border-radius:8px;background:rgba(255,255,255,.06);font-size:16px}
+.pages button[disabled]{opacity:.4}
+html.short .note{font-size:20px;line-height:26px;padding:12px 16px 12px 40px;background:repeating-linear-gradient(180deg,transparent 0 25px,rgba(80,120,200,.28) 25px 26px),linear-gradient(90deg,transparent 28px,rgba(230,60,80,.45) 28px 30px,transparent 30px),#fbf3e2;width:min(760px,calc(var(--vw)*96))}html.short .note.diary{background:repeating-linear-gradient(180deg,transparent 0 25px,rgba(120,80,40,.25) 25px 26px),#efe0c4}html.short .note h3{line-height:26px}html.short .note .digit{margin:6px 0}html.short .note .digit b{width:46px;height:46px;font-size:28px}html.short .note .q{margin:6px 0}html.short .note .opts{grid-template-columns:repeat(4,minmax(0,1fr))}html.short .note .opts button{min-height:42px;font-size:14px;padding:6px}html.short .note .row-btns{margin-top:8px}html.short .note .btn{min-height:42px;padding:8px 18px}
+.door{width:min(720px,calc(var(--vw)*96));max-height:calc(var(--vh)*94);overflow:auto;touch-action:pan-y;padding:18px;border-radius:14px;background:#1a0b18;box-shadow:0 30px 80px rgba(0,0,0,.6),inset 0 0 0 1px rgba(255,143,177,.2)}
+.door h2{margin:0 0 4px;color:var(--rose);font-size:28px}
+.locks{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:12px;margin:12px 0}
+.lock{padding:14px;border-radius:10px;background:rgba(255,255,255,.05);display:flex;flex-direction:column;gap:8px}
+.lock.done{background:rgba(31,138,82,.22)}
+.lock b{font-size:17px}.lock span{color:var(--muted);font-size:14px}
+.lock .btn{min-height:44px;padding:8px 14px;font-size:15px}
+.pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.pad button{min-height:46px;border-radius:8px;background:#2b2f36;font:700 19px Rubik,sans-serif}
+.pad button:active{background:#4a505a}
+.disp{font:700 26px/1 Rubik,monospace;letter-spacing:.35em;text-align:center;padding:10px;border-radius:8px;background:#0f2a1c;color:#4cff9a}
+.disp.bad{color:#ff4060;background:#2a0f14}
+html.short .door{padding:12px 14px;width:min(820px,calc(var(--vw)*98))}html.short .door h2{font-size:22px}html.short .door>p{display:none}html.short .locks{grid-template-columns:minmax(0,.8fr) minmax(0,.8fr) minmax(0,1.3fr);margin:8px 0;gap:8px}html.short .lock{padding:10px}html.short .pad{grid-template-columns:repeat(6,minmax(0,1fr))}html.short .pad button{min-height:38px;font-size:16px}html.short .disp{font-size:20px;padding:6px}html.short .door .row-btns{margin-top:6px}
+</style>
+<section id="modal" class="screen dim"></section>
+
+<style>
+#ending{align-items:center;justify-content:flex-end;padding:calc(12px + var(--sa-t)) calc(max(14px,calc(var(--vw)*4)) + var(--sa-r)) calc(12px + var(--sa-b)) 14px;background:linear-gradient(270deg,rgba(5,2,6,.9) 0,rgba(5,2,6,.6) 45%,rgba(5,2,6,0) 75%)}
+#ending .panel{margin:0;width:min(520px,calc(var(--vw)*94));background:rgba(20,8,18,.88)}
+#endH{margin:0 0 8px;font-size:clamp(30px,calc(var(--vw)*4.4),48px);line-height:1.05}
+#endText{font-size:clamp(15px,calc(var(--vw)*1.9),17px);line-height:1.5;margin:0 0 10px}
+.coupon{position:relative;margin:12px 0;padding:16px 18px;border-radius:10px;color:#3a0a16;background:linear-gradient(135deg,#ffe0ea,#ffd27a);border:3px dashed #c4122f;text-align:center}
+.coupon small{display:block;font-weight:900;letter-spacing:.2em;color:#c4122f}
+.coupon b{display:block;font-size:clamp(20px,calc(var(--vw)*3.2),26px);line-height:1.15;margin:6px 0}
+.coupon .hand{font-size:24px}
+html.portrait #ending{justify-content:center;align-items:flex-end;background:linear-gradient(0deg,rgba(5,2,6,.9) 0,rgba(5,2,6,.5) 60%,rgba(5,2,6,0) 100%)}
+html.short #ending .panel{padding:12px 16px;width:min(470px,calc(var(--vw)*60))}html.short #endH{font-size:26px}html.short #endText{font-size:13.5px;line-height:1.4}html.short .coupon{padding:8px 12px;margin:8px 0}html.short .coupon b{font-size:18px}html.short .coupon .hand{font-size:19px}html.short #ending .btn{min-height:40px;padding:6px 16px;font-size:15px}html.short #ending .row-btns{margin-top:8px}
+#rotate{position:fixed;inset:0;z-index:60;display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;text-align:center;background:rgba(6,3,8,.92)}
+#rotate.on{display:flex}
+#rotate svg{width:90px;height:90px;animation:turn 2s ease-in-out infinite}
+@keyframes turn{0%,30%{transform:rotate(0)}60%,100%{transform:rotate(-90deg)}}
+</style>
+<section id="ending" class="screen"><div class="panel"><h2 id="endH" class="wet"></h2><p id="endText"></p><div id="endExtra"></div><div class="row-btns"><button id="eAgain" class="btn">Играть снова</button><button id="eMenu" class="btn ghost">В меню</button></div></div></section>
+<div id="rotate"><svg viewBox="0 0 90 90"><rect x="28" y="10" width="34" height="70" rx="7" fill="none" stroke="#ff8fb1" stroke-width="5"/><circle cx="45" cy="70" r="3.5" fill="#ff8fb1"/></svg><p style="margin:0;font-size:19px">Поверни телефон боком — так удобнее играть</p><button id="rotOk" class="btn ghost">Играть так</button></div>
+
+</div>
+<script>
+// errors on screen instead of an endless loading bar
+addEventListener("error",function(e){var t=document.getElementById("loadTxt");if(t&&document.getElementById("loading").style.display!=="none")t.textContent="Ошибка: "+(e.message||"не загрузился файл")+". Обнови страницу."},true);
+</script>
+<script src="lib/three.min.js"></script>
+<script>window.THREE || document.write('<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"><\/script>')</script>
+<script src="js/data.js"></script>
+<script src="js/core.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/textures.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/world.js"></script>
+<script src="js/character.js"></script>
+<script src="js/player.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
