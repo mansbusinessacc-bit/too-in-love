@@ -133,7 +133,7 @@
     // voice
     this.sayT -= dt;
     if (this.sayT <= 0) {
-      this.sayT = 14 + this.rnd() * 10;
+      this.sayT = 10 + this.rnd() * 8;
       if (this.state === 'patrol' || this.state === 'search') ev.push({ type: 'say', cat: this.state === 'search' ? 'lost' : 'patrol' });
       else if (this.state === 'chase') ev.push({ type: 'say', cat: 'chase' });
     }

@@ -3,16 +3,22 @@
   'use strict';
   const SLV = window.SLV, A = SLV.Audio, UI = SLV.UI, clamp = SLV.clamp;
   const $ = id => document.getElementById(id);
-  const Q = location.search, DEBUG = /debug/.test(Q), NOLOOP = /noloop/.test(Q);
+  const Q = location.search, DEBUG = /debug/.test(Q), NOLOOP = /noloop/.test(Q), QFORCE = (/[?&]q=(\w+)/.exec(Q) || [])[1];
   const store = {
     get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } },
     set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* storage off */ } },
     del(k) { try { localStorage.removeItem(k); } catch (e) { /* storage off */ } }
   };
+  function loadSettings() {
+    const s = Object.assign({ sens: 1, bright: 1, vol: 0.85, qual: 'auto', voice: true }, store.get('slv_settings', {}));
+    if (s.sv !== 3) { s.sv = 3; s.qual = 'auto'; s.sens = 1; s.vol = Math.max(s.vol, 0.85); }      // saved by the older version
+    if (['auto', 'high', 'mid', 'low'].indexOf(s.qual) < 0) s.qual = 'auto';
+    return s;
+  }
   const G = SLV.G = {
     mode: 'boot', t: 0, prog: null, haveCake: false, cakeOut: null, light: false, chasing: false, munchT: 0, msgT: 70, busy: null,
-    settings: Object.assign({ sens: 1, bright: 1, vol: 0.8, qual: 'normal', voice: true }, store.get('slv_settings', {})),
-    endings: store.get('slv_end', {}), rotOk: false, sig: {}, shot: null, bellSide: []
+    settings: loadSettings(), endings: store.get('slv_end', {}), sig: {}, shot: null, bellSide: [],
+    near: null, target: null, marks: [], tasksOpen: false, voxPri: -1
   };
   let world, view, player, mansur, input, assets;
 
@@ -48,6 +54,7 @@
     try {
       if (!window.THREE) throw new Error('не загрузился 3D-движок, проверь интернет');
       progress(8, 'Загрузка… зажигаем свечи');
+      A.loadVoice(SLV.VOICE, f => SRC[f] || f);
       if (document.fonts && document.fonts.load) {
         await Promise.race([Promise.all(['700 20px Caveat', '500 20px Rubik', '900 20px Rubik', '40px "Rubik Wet Paint"', '700 20px Cinzel'].map(f => document.fonts.load(f).catch(() => null))), new Promise(r => setTimeout(r, 2500))]);
       }
@@ -67,11 +74,12 @@
       player = new SLV.Player(world);
       mansur = new SLV.Mansur(world, 'easy');
       input = new SLV.Input($('touch'), $('joy'));
+      A.occl = (x, z) => !world.los(player.x, player.z, x, z);
       applySettings(); resize();
       view.setCamera(SLV.START.x, 1.6, SLV.START.z, SLV.START.yaw, 0);
       try { view.renderer.compile(view.scene, view.camera); } catch (e) { /* compile lazily */ }
       view.frame(0, 0.016, mView(), null);
-      UI.init(assets); UI.grain(); bindUI();
+      UI.init(assets); bindUI();
       progress(100, 'Готово');
       await nextFrame();
       if (DEBUG) debugApi();
@@ -90,14 +98,42 @@
     $('splash').onclick = () => { if (G.mode === 'splash') showTitle(); };
   }
 
+  /* ---------------- picture quality ---------------- */
+  // "auto" starts sharp and steps down while the phone cannot keep up
+  const QL = [{ pr: 2, sh: true }, { pr: 1.6, sh: true }, { pr: 1.6, sh: false }, { pr: 1.3, sh: false }];
+  const gov = { lvl: clamp((store.get('slv_ql', 0) | 0) - 1, 0, QL.length - 1), acc: 0, n: 0, bad: 0, warm: 3 };
+  function quality() {
+    const d = window.devicePixelRatio || 1, q = QFORCE || G.settings.qual;
+    if (q === 'high') return { pr: Math.min(d, 2), sh: true };
+    if (q === 'mid') return { pr: Math.min(d, 1.3), sh: true };
+    if (q === 'low') return { pr: Math.min(d, 0.9), sh: false };
+    const L = QL[gov.lvl]; return { pr: Math.min(d, L.pr), sh: L.sh };
+  }
+  function govern(real) {
+    if (QFORCE || G.settings.qual !== 'auto' || document.hidden) return;
+    if (gov.warm > 0) { gov.warm -= real; gov.acc = gov.n = 0; return; }
+    if (real > 0.3) return;                                    // a hitch, not the steady rate
+    gov.acc += real; gov.n++;
+    if (gov.acc < 1.2) return;
+    const avg = gov.acc / gov.n; gov.acc = gov.n = 0;
+    if (avg <= 0.027) { gov.bad = 0; return; }
+    // plainly too slow: act at once; borderline: only if it stays that way
+    if (avg < 0.042 && ++gov.bad < 2) return;
+    gov.bad = 0;
+    const d = window.devicePixelRatio || 1, same = (a, b) => Math.min(d, QL[a].pr) === Math.min(d, QL[b].pr) && QL[a].sh === QL[b].sh;
+    let l = gov.lvl, steps = avg > 0.07 ? 2 : 1;
+    while (steps > 0 && l < QL.length - 1) { l++; if (!same(l, gov.lvl) && (steps === 1 || !same(l, l - 1) || l === QL.length - 1)) steps--; }
+    while (l < QL.length - 1 && same(l, gov.lvl)) l++;
+    if (same(l, gov.lvl)) return;
+    gov.lvl = l; gov.warm = 1.5; store.set('slv_ql', l); resize();
+  }
+
   /* ---------------- settings ---------------- */
-  function pixelRatio() { const d = window.devicePixelRatio || 1, q = G.settings.qual; return q === 'retro' ? 0.5 : q === 'high' ? Math.min(d, 2) : 1; }
   function applySettings() {
     const s = G.settings;
     if (input) input.sens = s.sens;
     if (view) view.setBrightness(s.bright);
     A.setVolume(s.vol); A.voice = s.voice;
-    $('gl').classList.toggle('retro', s.qual === 'retro');
     $('sSens').value = s.sens; $('sBright').value = s.bright; $('sVol').value = s.vol; $('sQual').value = s.qual; $('sVoice').checked = s.voice;
     store.set('slv_settings', s);
   }
@@ -108,17 +144,16 @@
     const st = $('stage'), root = document.documentElement;
     st.style.width = W + 'px'; st.style.height = H + 'px'; st.style.transform = rot ? 'translateX(' + iw + 'px) rotate(90deg)' : 'none';
     root.style.setProperty('--vw', W / 100 + 'px'); root.style.setProperty('--vh', H / 100 + 'px');
-    root.classList.toggle('portrait', H > W); root.classList.toggle('short', H <= 480); root.classList.toggle('tiny', H <= 430);
+    root.classList.toggle('rot', rot); root.classList.toggle('portrait', H > W); root.classList.toggle('short', H <= 480); root.classList.toggle('tiny', H <= 430);
     SLV.stage = { rot, W, H, iw };
-    if (view) view.resize(W, H, pixelRatio());
+    if (view) { const q = quality(); view.setShadows(q.sh); view.resize(W, H, q.pr); }
   }
-  function checkRotate() { /* the stage turns itself */ }
   resize();
 
   /* ---------------- menus ---------------- */
   function bindUI() {
     $('bPlay').onclick = () => { gesture(); UI.screen('diff', true); };
-    $('bCont').onclick = () => { gesture(); const p = store.get('slv_save', null); if (p) { G.prog = fixProg(p); A.title(false); UI.screen('title', false); startNight(G.prog.night); } };
+    $('bCont').onclick = () => { gesture(); const p = store.get('slv_save', null); if (p) { G.prog = fixProg(p); A.title(false); UI.screen('title', false); tryFullscreen(); startNight(G.prog.night); } };
     $('bHow').onclick = () => UI.screen('how', true);
     $('bSet').onclick = () => openSettings();
     $('dEasy').onclick = () => newGame('easy');
@@ -131,19 +166,20 @@
     $('pauseBtn').onclick = () => pause();
     $('eAgain').onclick = () => { gesture(); UI.screen('ending', false); showTitle(); UI.screen('diff', true); };
     $('eMenu').onclick = () => showTitle();
-    $('rotOk').onclick = () => { G.rotOk = true; checkRotate(); };
+    $('rotOk').onclick = () => { $('rotate').classList.remove('on'); };
     $('cineSkip').onclick = e => { e.stopPropagation(); endCine(); };
     $('cine').onclick = () => { if (G.mode === 'cine' && G.cine.t > 0.6) nextShot(); };
     const S = G.settings;
     $('sSens').oninput = e => { S.sens = +e.target.value; applySettings(); };
     $('sBright').oninput = e => { S.bright = +e.target.value; applySettings(); };
     $('sVol').oninput = e => { S.vol = +e.target.value; applySettings(); };
-    $('sQual').onchange = e => { S.qual = e.target.value; applySettings(); resize(); };
-    $('sVoice').onchange = e => { S.voice = e.target.checked; applySettings(); };
+    $('sQual').onchange = e => { S.qual = e.target.value; if (S.qual === 'auto') { gov.lvl = 0; gov.warm = 2; gov.bad = 0; store.set('slv_ql', 0); } applySettings(); resize(); };
+    $('sVoice').onchange = e => { S.voice = e.target.checked; applySettings(); if (!S.voice) A.hush(); };
     const btn = (id, key) => $(id).addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); gesture(); input.press(key); });
-    btn('bAct', 'act'); btn('bCrouch', 'crouch'); btn('bTorch', 'torch'); btn('bCake', 'cake');
-    $('tasks').addEventListener('click', () => { G.tasksMini = !G.tasksMini; G.sig.tasks = ''; });
+    btn('bAct', 'act'); btn('bCrouch', 'crouch'); btn('bTorch', 'torch'); btn('bCake', 'cake'); btn('bRun', 'run'); btn('prompt', 'act');
+    $('goal').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); G.tasksOpen = !G.tasksOpen; if (G.prog) refreshHud(true); });
     addEventListener('resize', resize); addEventListener('orientationchange', () => setTimeout(resize, 200));
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', resize);
     document.addEventListener('visibilitychange', () => { if (document.hidden) { if (G.mode === 'play') pause(); A.suspend(true); } else if (G.mode !== 'pause') A.suspend(false); });
     document.addEventListener('pointerlockchange', () => {
       if (document.pointerLockElement && G.mode !== 'play') { input.unlock(); return; }
@@ -152,21 +188,21 @@
     });
     const first = () => { if (G.mode === 'pause' || G.mode === 'tap' || G.mode === 'boot') return; gesture(); if (G.mode === 'title') A.title(true); };
     document.addEventListener('pointerdown', first, true); document.addEventListener('keydown', first, true);
+    // phones only let sound start from the end of a touch
+    const wake = () => { if (G.mode !== 'boot' && G.mode !== 'tap' && G.mode !== 'pause') A.init(); };
+    document.addEventListener('touchend', wake, true); document.addEventListener('click', wake, true);
+    document.addEventListener('click', e => { const b = e.target && e.target.closest && e.target.closest('.btn, .diffs button, .pages button, #pauseBtn'); if (b) A.ui(); }, true);
     UI.onClose = id => { if (id === 'settings' && G.mode === 'title') A.title(true); };
   }
   function gesture() { A.init(); }
-  function openSettings() {
-    const can = A.canSpeak(); $('sVoice').disabled = !can;
-    $('sVoice').parentElement.firstChild.textContent = can ? 'Голос Мансура (синтез речи)' : 'Голос Мансура (на этом устройстве нет русского голоса — будут субтитры)';
-    UI.screen('settings', true);
-  }
+  function openSettings() { UI.screen('settings', true); }
   function resetFx() {
     $('black').style.opacity = '0'; $('fade').style.opacity = '0'; $('am').classList.remove('on'); UI.vignette(0); UI.hideOv(''); UI.cine('', false);
-    view.camera.zoom = 1; view.camera.updateProjectionMatrix(); view.scareLight.intensity = 0;
+    view.camera.zoom = 1; view.camera.updateProjectionMatrix(); view.setScare(0);
   }
   function showTitle() {
     G.mode = 'title'; UI.hud(false); input.enabled = false; input.frozen = false; input.release(); input.unlock(); $('rotate').classList.remove('on');
-    G.busy = null; resetFx();
+    G.busy = null; G.near = null; G.target = null; G.marks = []; resetFx();
     A.suspend(false); A.stopAll(); A.hush(); A.title(true); UI.clearMsgs();
     const p = store.get('slv_save', null), c = $('bCont');
     c.hidden = !p; if (p) c.textContent = 'Продолжить · ночь ' + p.night;
@@ -223,7 +259,7 @@
     G.shot = s.cam ? { cam: s.cam, drift: s.drift, m: s.m, red: s.red } : null; G.shotT = 0;
     $('black').style.opacity = s.cam ? '0' : '1';
     UI.cine(s.t, true); UI.vignette(s.red ? 0.6 : 0);
-    if (s.red) { A.jumpscare(); UI.flash(); } else A.pickup && c.i > 0 && A.paper();
+    if (s.red) { A.jumpscare(); UI.flash(); } else if (c.i > 0) A.paper();
   }
   function endCine() {
     if (G.mode !== 'cine') return;
@@ -245,7 +281,7 @@
   function canBrew() { const p = G.prog; return !!(p && p.recipe && !p.teaReady && p.ingr.tea && p.ingr.lemon && p.ingr.honey); }
   function startNight(n, restore) {
     const p = G.prog; p.night = n;
-    G.shot = null; G.busy = null; input.frozen = false; resetFx();
+    G.shot = null; G.busy = null; G.near = null; G.target = null; input.frozen = false; resetFx();
     applyWorld(!!restore);
     G.haveCake = restore ? !!restore.cake : false;
     player.reset(SLV.START.x, SLV.START.z, SLV.START.yaw);
@@ -255,9 +291,9 @@
     mansur.setDiff(p.diff); mansur.night = n; mansur.wrong = p.wrong;
     mansur.reset(SLV.MANSUR_START.x, SLV.MANSUR_START.z, n === 1 && !p.phone ? 9999 : 7);
     if (restore && restore.m) { mansur.x = restore.m[0]; mansur.z = restore.m[1]; mansur.state = 'patrol'; mansur.t = 0; }
-    G.graceT = 0; G.chasing = false; G.munchT = 0; G.msgT = 60 + Math.random() * 40; G.sig = {}; G.escFade = G.escDone = false;
+    G.graceT = 0; G.chasing = false; G.munchT = 0; G.msgT = 60 + Math.random() * 40; G.sig = {}; G.escFade = G.escDone = false; G.mExtra = null; G.voxPri = -1;
     G.bellSide = SLV.BELLS.map(b => Math.sign((b.orient === 'v' ? player.x : player.z) - b.line) || 1);
-    A.chase(false); A.heartbeat(0);
+    A.chase(false); A.heartbeat(0); A.hush();
     UI.setNight(n, SLV.NIGHTS); UI.clearMsgs();
     save();
     if (restore) { enterPlay(); pause(); return; }
@@ -267,13 +303,14 @@
   }
   function enterPlay() {
     G.mode = 'play'; UI.only(null); UI.hud(true, input.touchMode); input.enabled = true; input.clearPressed(); input.lock();
-    A.init(); A.drone(true);
+    A.init(); A.drone(true); A.ambient(true); A.listener(player.x, player.z, player.yaw);
+    gov.warm = Math.max(gov.warm, 2.5);
     const p = G.prog;
     if (p.night === 1 && !p.phone) UI.hint(SLV.TEXT.hints.start);
     if (p.night > 1 && p.phone) setTimeout(() => { if (G.mode === 'play') UI.toast(MSG.night[p.night]); }, 2500);
     if (p.night >= 2) once('bells');
-    if (!input.touchMode && !G.hadLock) UI.hint('Кликни по экрану, чтобы смотреть мышью');
-    refreshHud(true); checkRotate();
+    if (!input.touchMode && !G.hadLock && !input.lockFailed) UI.hint('Кликни по экрану, чтобы смотреть мышью');
+    refreshHud(true);
   }
   function pause() {
     if (G.mode !== 'play') return;
@@ -285,7 +322,7 @@
   }
   function resume() {
     gesture(); A.suspend(false); ['pause', 'settings', 'how', 'modal'].forEach(s => UI.screen(s, false));
-    G.mode = 'play'; input.enabled = true; input.clearPressed(); input.lock(); refreshHud(true); checkRotate();
+    G.mode = 'play'; input.enabled = true; input.clearPressed(); input.lock(); gov.warm = Math.max(gov.warm, 1.5); refreshHud(true);
   }
   function restoreHot(d) { G.prog = fixProg(d.prog); startNight(G.prog.night, { pos: d.pos, m: d.m, hid: d.hid, cake: d.cake }); }
 
@@ -293,9 +330,14 @@
   let last = 0;
   function loop(now) {
     requestAnimationFrame(loop);
-    const dt = Math.min(0.05, last ? (now - last) / 1000 : 0.016); last = now;
-    step(dt);
-    if (G.mode !== 'boot' && G.mode !== 'tap' && G.mode !== 'splash' && G.mode !== 'card') render(dt);
+    const real = last ? (now - last) / 1000 : 0.016; last = now;
+    // a slow frame is played as several short steps, so the game keeps its real speed
+    const dt = clamp(real, 0.001, 0.1), n = Math.max(1, Math.ceil(dt / 0.034));
+    for (let i = 0; i < n; i++) step(dt / n);
+    if (G.mode !== 'boot' && G.mode !== 'tap' && G.mode !== 'splash' && G.mode !== 'card') {
+      render(dt);
+      if (G.mode === 'play' || G.mode === 'title' || G.mode === 'cine') govern(real);
+    }
   }
   function step(dt) {
     G.t += dt; G.shotT = (G.shotT || 0) + dt;
@@ -317,6 +359,7 @@
       view.setCamera(c[0] + d[0] * t + Math.sin(t * 0.3) * sw * 0.2, c[1] + d[1] * t + Math.sin(t * 0.5) * sw * 0.05, c[2] + d[2] * t, c[3] + Math.sin(t * 0.22) * sw * 0.1, c[4], 0);
       const m = S.m ? Object.assign({ moving: false, speed: 0, visible: true }, S.m) : { visible: false, x: 0, z: 0, ang: 0 };
       if (S.m && S.m.peek) m.lookAt = Math.sin(t * 0.45 - 1) > 0.55;
+      if (G.marks.length) { G.marks = []; UI.marks(null); }
       view.frame(G.t, dt, m, { on: false });
       return;
     }
@@ -324,37 +367,62 @@
     let yaw = c[3], pitch = c[4], x = c[0], y = c[1], z = c[2];
     if (G.mode === 'caught') { const k = Math.max(0, 1 - G.cT / 1.4) * 0.05; yaw += (Math.random() - 0.5) * k; pitch += (Math.random() - 0.5) * k; }
     view.setCamera(x, y, z, yaw, pitch, c[5]);
+    placeMarks();
     const d = Math.hypot(mansur.x - player.x, mansur.z - player.z);
     view.frame(G.t, dt, mView(G.mExtra), {
       on: G.mode === 'play' || G.mode === 'modal' || G.mode === 'pause', phone: G.prog && G.prog.phone, hidden: !!player.hidden, light: G.light, bob: player.bob, moving: player.moving,
-      pitchLag: clamp(-player.pitch, -0.5, 0.8), danger: clamp(1 - d / 12, 0, 1), cake: G.haveCake, tea: G.prog && G.prog.teaReady
+      pitchLag: clamp(-player.pitch, -0.5, 0.8), danger: clamp(1 - d / 12, 0, 1), cake: G.haveCake, tea: G.prog && G.prog.teaReady, touch: input.touchMode
     });
+  }
+  // the dots over everything she can use from where she stands
+  function placeMarks() {
+    if (G.mode !== 'play' || G.busy || player.hidden || !G.near) { if (G.marks.length) { G.marks = []; UI.marks(null); } return; }
+    view.syncCam();
+    const out = [], W = view.vw, H = view.vh;
+    for (const c of G.near) {
+      const q = view.project(c.mx !== undefined ? c.mx : c.x, c.my !== undefined ? c.my : c.y, c.mz !== undefined ? c.mz : c.z);
+      if (q[2] < 0.12 || q[0] < 12 || q[0] > W - 12 || q[1] < 12 || q[1] > H - 12) continue;
+      out.push({ x: q[0], y: q[1], depth: q[2], pr: clamp(view.focal * (c.size || 0.4) / q[2], 40, 150), c, hot: c === G.target, dim: !!c.dim && c !== G.target });
+    }
+    out.sort((a, b) => (b.hot - a.hot) || (a.depth - b.depth));
+    if (out.length > 7) out.length = 7;
+    G.marks = out; UI.marks(out);
   }
 
   function playStep(dt) {
     const p = G.prog;
     if (input.take('escape') || input.take('keyp')) { pause(); return; }
     const busy = G.busy; input.frozen = !!busy;
+    const kCrouch = input.take('keyc') || input.take('controlleft') || input.take('crouch'), kTorch = input.take('keyf') || input.take('torch');
+    const kCake = input.take('keyq') || input.take('cake'), kRun = input.take('run'), act = input.take('keye') || input.take('enter') || input.take('act');
     if (!busy) {
-      if (input.take('keyc') || input.take('controlleft') || input.take('crouch')) { if (!player.hidden) { player.crouch = !player.crouch; A.click(); } }
-      if (input.take('keyf') || input.take('torch')) toggleTorch();
-      if (input.take('keyq') || input.take('cake')) throwCake();
+      if (kCrouch && !player.hidden) { player.crouch = !player.crouch; A.click(); }
+      if (kTorch) toggleTorch();
+      if (kCake) throwCake();
+      if (kRun && !player.hidden) { input.runOn = !input.runOn && !player.exhausted && !player.crouch; A.click(); if (input.runOn) once('runBtn'); else if (player.crouch) UI.sub('', 'Сидя не побегаешь — сначала встань.', 2.2); }
     }
-    const act = input.take('keye') || input.take('enter') || input.take('act');
     // Aruzhan
+    const surf = SLV.SURFACE[world.roomAt(player.x, player.z)] || 'wood';
     for (const e of player.update(dt, input)) {
-      if (e.type === 'step') { A.step(e.kind); if (e.noise) noise(player.x, player.z, e.noise); }
+      if (e.type === 'step') { A.step(e.kind, surf); if (e.noise) noise(player.x, player.z, e.noise); }
       if (e.type === 'squeak') { A.squeak(); noise(player.x, player.z, e.noise, 'loud'); once('squeak'); }
+      if (e.type === 'tired') { input.runOn = false; UI.sub('', 'Выдохлась… Нужно отдышаться.', 2.6); }
     }
+    if (player.exhausted || player.crouch) input.runOn = false;
+    A.listener(player.x, player.z, player.yaw);
     bells();
     if (busy) {
-      busy.t += dt; busy.snd -= dt; if (busy.snd <= 0) { busy.snd = 0.22; A.rummage(); }
+      input.taps.length = 0;
+      busy.t += dt; busy.snd -= dt; if (busy.snd <= 0) { busy.snd = busy.every; busy.sound(); }
       UI.prompt(null); UI.busy(clamp(busy.t / busy.dur, 0, 1), busy.label);
       if (busy.t >= busy.dur) { G.busy = null; input.frozen = false; UI.busy(null); busy.done(); }
     } else {
-      const tgt = findTarget();
-      UI.prompt(tgt ? tgt.label : null, input.touchMode);
-      if (act && tgt) tgt.act();
+      const near = G.near = player.hidden ? null : inReach(candidates());
+      const tgt = G.target = player.hidden ? EXIT : crossTarget(near);
+      UI.prompt(tgt ? tgt.label : null);
+      let tap, used = false;
+      while ((tap = input.takeTap())) if (!used && G.mode === 'play' && !G.busy) used = tapAt(tap[0], tap[1]);
+      if (!used && act && tgt && G.mode === 'play' && !G.busy) tgt.act();
     }
     if (G.mode !== 'play') return;
     // Mansur
@@ -366,7 +434,6 @@
     if (G.munchT > 0) { G.munchT -= dt; if (mansur.state === 'eat' && G.munchT <= 0) { G.munchT = 1.1; A.munch(mansur.x, mansur.z, !world.los(player.x, player.z, mansur.x, mansur.z)); } }
     if (p.phone && !p.hints.hide) for (const id in SLV.HIDES) { const h = SLV.HIDES[id]; if (Math.hypot(h.use[0] - player.x, h.use[1] - player.z) < 2.5) { once('hide'); break; } }
     refreshHud(false);
-    A.listener(player.x, player.z, player.yaw);
   }
   function bells() {
     const p = G.prog;
@@ -387,63 +454,122 @@
     if (st === 'grace') mansur.state = 'patrol';
     mansur.investigate(x, z, true);
   }
-  function say(cat, force) {
-    const lines = SLV.TEXT.lines[cat]; if (!lines) return;
-    const d = Math.hypot(mansur.x - player.x, mansur.z - player.z);
-    if (!force && d > 18) return;
-    const line = SLV.pick(lines);
-    UI.sub('Мансур', line, 3.8);
-    A.say(line, force ? 1 : clamp(1.15 - d / 18, 0.2, 1));
+  function buzz(ms) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch (e) { /* no vibration */ } }
+
+  /* ---------------- Mansur's voice ---------------- */
+  const LINES_X = { empty: ['Хм… пусто.'], melody: ['Это наша мелодия?! Я иду!'], cure: ['Жаным?.. А почему я с вилкой? И что это за слюнявчик?!'] };
+  const VOX_PRI = { patrol: 0, hear: 1, lost: 1, bells: 1, door: 1, empty: 1, night: 2, cake: 2, chase: 2, melody: 2, tea: 3, cure: 3, found: 3, wrongq: 3, caught: 4 };
+  const lastLine = {};
+  // a recorded line, heard from where he stands (or right at her ear), with a subtitle
+  function say(cat, o) {
+    o = o || {};
+    const lines = SLV.TEXT.lines[cat] || LINES_X[cat]; if (!lines) return;
+    const d = Math.hypot(mansur.x - player.x, mansur.z - player.z), pri = VOX_PRI[cat] || 0;
+    if (!o.force && d > 20) return;
+    if (!A.speaking()) G.voxPri = -1;
+    if (pri <= G.voxPri && !o.force) return;                  // he does not talk over himself
+    let i = Math.floor(Math.random() * lines.length);
+    if (lines.length > 1 && i === lastLine[cat]) i = (i + 1) % lines.length;
+    lastLine[cat] = i;
+    const key = cat + ':' + i, v = SLV.VOICE[key];
+    if (!o.quiet) UI.sub('Мансур', lines[i], v ? v.d + 1.1 : 3.8);
+    if (A.say(key, o.ear ? {} : { x: mansur.x, z: mansur.z, occ: !world.los(player.x, player.z, mansur.x, mansur.z) })) G.voxPri = pri;
   }
   function mansurEvent(e) {
     const occ = () => !world.los(player.x, player.z, mansur.x, mansur.z);
     switch (e.type) {
       case 'step': A.mstep(mansur.x, mansur.z, occ(), e.run); break;
-      case 'door': A.door(e.door.center.x, e.door.center.z, true, !world.los(player.x, player.z, e.door.center.x, e.door.center.z)); G.prog.doors[e.door.id] = true; break;
-      case 'say': if (G.mode === 'play') say(e.cat, e.cat === 'wrongq' || e.cat === 'night'); break;
+      case 'door': {
+        const c = e.door.center;
+        A.door(c.x, c.z, true, !world.los(player.x, player.z, c.x, c.z)); G.prog.doors[e.door.id] = true;
+        if (mansur.state !== 'chase' && Math.hypot(c.x - player.x, c.z - player.z) < 9) say('door');
+        break;
+      }
+      case 'say': if (G.mode === 'play') say(e.cat, { force: e.cat === 'wrongq' || e.cat === 'night' }); break;
       case 'notice': if (!player.hidden) A.notice(); break;
-      case 'chase': G.chasing = true; A.chase(true); once('run'); break;
+      case 'chase':
+        G.chasing = true; A.chase(true); once('run'); buzz(60);
+        // on a phone, with the gentle Mansur, she breaks into a run by herself
+        if (input.touchMode && G.prog.diff === 'easy' && !player.exhausted && !player.crouch && !player.hidden) input.runOn = true;
+        break;
       case 'lost': G.chasing = false; A.chase(false); break;
       case 'eat': G.chasing = false; A.chase(false); G.munchT = 0.01; break;
       case 'ate': view.hideCake(); G.cakeOut = null; break;
-      case 'check': if (!e.found) { A.door(mansur.x, mansur.z, true, occ()); UI.sub('Мансур', 'Хм… пусто.', 2.5); } break;
+      case 'check': if (!e.found) { A.door(mansur.x, mansur.z, true, occ()); say('empty'); } break;
       case 'arrived': if (G.mode === 'cure' && !G.cure.at) G.cure.at = G.cure.t; break;
       case 'catch': caught(); break;
     }
   }
 
-  /* ---------------- interactions ---------------- */
-  function findTarget() {
+  /* ---------------- what she can use ---------------- */
+  const EXIT = { label: 'Выйти', act: () => unhide() };
+  // everything in the house that reacts, wherever she stands
+  function candidates() {
     const p = G.prog, list = [];
-    const add = (x, z, r, label, act, o) => list.push(Object.assign({ x, z, r, label, act }, o || {}));
-    if (player.hidden) return { label: 'Выйти', act: unhide };
-    if (!p.phone) { const q = SLV.ITEMS.phone.pos; add(q[0], q[2], 1.6, 'Взять телефон', takePhone, { pri: -0.5 }); }
-    for (const n of SLV.NOTES) add(n.pos[0], n.pos[2], n.floor ? 1.5 : 1.6, p.digits[n.id] ? 'Перечитать записку' : 'Прочитать записку', () => readNote(n));
-    if (!p.key) { const q = SLV.ITEMS.key.pos; add(q[0], q[2], 1.7, 'Открыть шкатулку', openKeyBox); }
-    if (!p.cutters) { const q = SLV.ITEMS.cutters.pos; add(q[0], q[2], 1.6, 'Открыть ящик с инструментами', openToolbox); }
-    { const q = SLV.ITEMS.fridge.pos; add(q[0], q[2], 1.6, G.haveCake || G.cakeOut || p.cakeNight === p.night ? 'Открыть холодильник' : 'Взять торт', openFridge); }
-    { const q = SLV.ITEMS.door.pos; add(q[0], q[2], 1.9, 'Осмотреть дверь', openDoorPanel, { noLos: true, pri: -0.4 }); const k = SLV.ITEMS.keypad.pos; add(k[0], k[2], 1.6, 'Осмотреть дверь', openDoorPanel, { pri: -0.4 }); }
-    if (p.phone) for (const c of SLV.CONTAINERS) if (!p.searched[c.id]) add(c.pos[0], c.pos[1], 1.5, c.label, () => search(c), { pri: 0.05 });
-    if (p.recipe && !p.teaReady) add(SLV.KETTLE[0], SLV.KETTLE[1], 1.6, canBrew() ? 'Заварить чай' : 'Чайник', brew, { pri: -0.2 });
-    if (p.teaReady) add(SLV.TEA_SPOT[0], SLV.TEA_SPOT[1], 3.0, 'Поставить чай и позвать Мансура', startCure, { pri: -0.6, wide: true, noLos: true });
-    for (const d of world.doors) if (!d.front) add(d.center.x, d.center.z, 1.9, d.open ? 'Закрыть дверь' : 'Открыть дверь', () => toggleDoor(d), { noLos: true, door: d });
-    for (const id in SLV.HIDES) { const h = SLV.HIDES[id]; add(h.use[0], h.use[1], 1.25, 'Спрятаться ' + (id === 'h_locker' ? 'в шкафчик' : HIDE_LABEL[h.kind]), () => hide(id), { pri: -0.2 }); }
-    for (const f of SLV.FLAVOR) add(f[0], f[2], 1.8, 'Осмотреть', () => { UI.sub('', f[3], 4.5); A.paper(); }, { pri: 0.25 });
-    const [fx, fz] = player.forward();
-    let best = null, bs = 1e9;
+    const add = (x, y, z, r, label, act, o) => { const c = { x, y, z, r, label, act }; if (o) Object.assign(c, o); list.push(c); return c; };
+    if (!p.phone) { const q = SLV.ITEMS.phone.pos; add(q[0], q[1], q[2], 1.7, 'Взять телефон', takePhone, { pri: -0.5, size: 0.3 }); }
+    for (const n of SLV.NOTES) add(n.pos[0], n.pos[1], n.pos[2], n.floor ? 1.6 : 1.7, p.digits[n.id] ? 'Перечитать записку' : 'Прочитать записку', () => readNote(n), { size: 0.3 });
+    if (!p.key) { const q = SLV.ITEMS.key.pos; add(q[0], q[1] + 0.05, q[2], 1.8, 'Открыть шкатулку', openKeyBox, { size: 0.3 }); }
+    if (!p.cutters) { const q = SLV.ITEMS.cutters.pos; add(q[0], q[1] + 0.1, q[2], 1.7, 'Открыть ящик с инструментами', openToolbox); }
+    { const q = SLV.ITEMS.fridge.pos; add(q[0], q[1], q[2], 1.7, G.haveCake || G.cakeOut || p.cakeNight === p.night ? 'Открыть холодильник' : 'Взять торт', openFridge, { size: 0.5 }); }
+    { const q = SLV.ITEMS.door.pos; add(q[0], q[1], q[2], 2.0, 'Осмотреть дверь', openDoorPanel, { noLos: true, pri: -0.4, frontDoor: true, size: 0.6 }); }
+    if (p.phone) for (const c of SLV.CONTAINERS) if (!p.searched[c.id]) add(c.pos[0], c.y || 0.6, c.pos[1], 1.6, c.label, () => search(c), { pri: 0.05, size: 0.5 });
+    if (p.recipe && !p.teaReady) add(SLV.KETTLE[0], 1.08, SLV.KETTLE[1], 1.7, canBrew() ? 'Заварить чай' : 'Чайник', brew, { pri: -0.2, size: 0.3 });
+    if (p.teaReady) add(SLV.TEA_SPOT[0], 0.86, SLV.TEA_SPOT[1], 3.0, 'Поставить чай и позвать Мансура', startCure, { pri: -0.6, wide: true, noLos: true, size: 0.5 });
+    for (const d of world.doors) if (!d.front) { const h = view.doorPoint(d); add(d.center.x, 1.05, d.center.z, 2.0, d.open ? 'Закрыть дверь' : 'Открыть дверь', () => toggleDoor(d), { door: d, mx: h[0], my: h[1], mz: h[2], size: 0.55 }); }
+    for (const id in SLV.HIDES) { const h = SLV.HIDES[id]; add(h.use[0], 1, h.use[1], 1.45, 'Спрятаться ' + (id === 'h_locker' ? 'в шкафчик' : HIDE_LABEL[h.kind]), () => hide(id), { pri: -0.2, mx: h.eye[0], my: h.kind === 'bed' ? 0.32 : 1.15, mz: h.eye[2], size: 0.6 }); }
+    for (const f of SLV.FLAVOR) add(f[0], f[1], f[2], 1.8, 'Осмотреть', () => { UI.sub('', f[3], 4.5); A.paper(); }, { pri: 0.25, dim: true, size: 0.3 });
+    return list;
+  }
+  // those close enough and not behind a wall
+  function inReach(list) {
+    const out = [];
     for (const c of list) {
       const dx = c.x - player.x, dz = c.z - player.z, d = Math.hypot(dx, dz);
       if (d > c.r) continue;
-      const ang = d < 0.4 ? 0 : Math.acos(clamp((dx * fx + dz * fz) / d, -1, 1));
-      if (ang > (c.wide ? 1.2 : d < 0.9 ? 1.0 : 0.6)) continue;
-      if (!c.noLos && d > 0.2 && !world.los(player.x, player.z, c.x - dx / d * 0.18, c.z - dz / d * 0.18)) continue;
-      if (c.door && d < 0.55) continue;
-      const s = ang * 1.4 + d * 0.3 + (c.pri || 0);
+      if (c.door) {
+        if (d < 0.55) continue;                                // not while she stands in the doorway
+        const dr = c.door, side = dr.orient === 'h' ? Math.sign(player.z - dr.line) || 1 : Math.sign(player.x - dr.line) || 1;
+        const tx = dr.orient === 'h' ? c.x : c.x + side * 0.3, tz = dr.orient === 'h' ? c.z + side * 0.3 : c.z;
+        if (!world.los(player.x, player.z, tx, tz)) {
+          // from behind its own open panel the doorway is hidden, but the panel itself is right there
+          const px = c.mx - player.x, pz = c.mz - player.z, pd = Math.hypot(px, pz);
+          if (!(dr.open && pd > 0.25 && pd < 1.7 && world.los(player.x, player.z, c.mx - px / pd * 0.22, c.mz - pz / pd * 0.22))) continue;
+        }
+      } else if (!c.noLos && d > 0.2 && !world.los(player.x, player.z, c.x - dx / d * 0.18, c.z - dz / d * 0.18)) continue;
+      c.d = d; c.dx = dx; c.dz = dz; out.push(c);
+    }
+    return out;
+  }
+  // the one she is looking at
+  function crossTarget(near) {
+    const [fx, fz] = player.forward();
+    let best = null, bs = 1e9;
+    for (const c of near) {
+      const ang = c.d < 0.4 ? 0 : Math.acos(clamp((c.dx * fx + c.dz * fz) / c.d, -1, 1));
+      if (ang > (c.wide ? 1.2 : c.d < 0.9 ? 1.0 : 0.6)) continue;
+      const s = ang * 1.4 + c.d * 0.3 + (c.pri || 0);
       if (s < bs) { bs = s; best = c; }
     }
     return best;
   }
-  function startBusy(dur, label, done) { G.busy = { t: 0, dur, label, done, snd: 0 }; input.frozen = true; UI.prompt(null); }
+  function findTarget() { return player.hidden ? EXIT : crossTarget(inReach(candidates())); }
+  // a finger (or the mouse) on a door or a thing
+  function tapAt(x, y) {
+    if (G.mode !== 'play' || G.busy || player.hidden) return false;
+    let best = null, bs = 1e9;
+    for (const m of G.marks) { const d = Math.hypot(m.x - x, m.y - y) / m.pr; if (d < 1 && d < bs) { bs = d; best = m.c; } }
+    if (G.near && (!best || bs > 0.45)) {                     // a door is big: anywhere on its panel counts
+      const hit = view.pickDoor(x, y, 3.2);
+      if (hit) { const c = G.near.find(c => (hit.door.front ? c.frontDoor : c.door === hit.door)); if (c) best = c; }
+    }
+    if (!best) return false;
+    UI.ripple(x, y); buzz(12); best.act();
+    return true;
+  }
+
+  /* ---------------- interactions ---------------- */
+  function startBusy(dur, label, done, sound, every) { G.busy = { t: 0, dur, label, done, snd: 0, sound: sound || (() => A.rummage()), every: every || 0.22 }; input.frozen = true; UI.prompt(null); }
   function takePhone() {
     const p = G.prog; p.phone = true; view.setItem('phone', true); A.pickup();
     G.light = true; view.setTorch(true); A.torch();
@@ -452,7 +578,7 @@
     if (mansur.state === 'grace') mansur.t = Math.min(mansur.t, 1.5);
     save(); refreshHud(true);
   }
-  function toggleTorch() { if (!G.prog.phone || player.hidden) return; G.light = !G.light; view.setTorch(G.light); A.torch(); }
+  function toggleTorch() { if (!G.prog.phone || player.hidden) return; G.light = !G.light; view.setTorch(G.light); A.torch(); refreshHud(true); }
   function search(c) {
     once('busy'); noise(c.pos[0], c.pos[1], 4.5);
     startBusy(1.5, 'Ищу…', () => {
@@ -475,12 +601,12 @@
   }
   function brew() {
     const p = G.prog;
-    if (!canBrew()) { const miss = Object.keys(SLV.INGR).filter(k => !p.ingr[k]).map(k => SLV.INGR[k].toLowerCase()); UI.sub('', 'Для противоядия не хватает: ' + miss.join(', ') + '.', 4); return; }
-    noise(SLV.KETTLE[0], SLV.KETTLE[1], 5);
+    if (!canBrew()) { const miss = Object.keys(SLV.INGR).filter(k => !p.ingr[k]).map(k => SLV.INGR[k].toLowerCase()); UI.sub('', 'Для противоядия не хватает: ' + miss.join(', ') + '.', 4); A.click(); return; }
+    noise(SLV.KETTLE[0], SLV.KETTLE[1], 5); A.click();
     startBusy(5, 'Чайник закипает…', () => {
       p.teaReady = true; view.setItem('kettle', false); A.kettle(); noise(SLV.KETTLE[0], SLV.KETTLE[1], 13, 'loud');
       UI.sub('', 'Чайник свистит на весь дом! Чай готов — неси его в столовую.', 4.5); once('tea'); save(); refreshHud(true);
-    });
+    }, () => A.bubble(), 0.3);
   }
   function readNote(n) {
     const p = G.prog, first = !p.digits[n.id];
@@ -501,7 +627,7 @@
     const p = G.prog; p.key = true; view.setItem('key', true); A.pickup();
     A.musicBox(true);
     const q = SLV.ITEMS.key.pos;
-    setTimeout(() => { if (G.mode === 'play') UI.sub('Мансур', 'Это наша мелодия?! Я иду!', 3.5); }, 900);
+    setTimeout(() => { if (G.mode === 'play') say('melody', { force: true }); }, 900);
     alertMansur(q[0], q[2]); mansur.events.length = 0;
     UI.hint('Ключ у тебя! Но шкатулка играет очень громко…');
     save(); refreshHud(true);
@@ -531,14 +657,14 @@
     A.door(undefined, undefined, d.open); noise(d.center.x, d.center.z, d.open ? 5.5 : 4.5);
   }
   function hide(id) {
-    player.hide(id); A.hide(); G.light && view.setTorch(false);
+    player.hide(id); A.hide(); G.light && view.setTorch(false); input.runOn = false;
     const h = SLV.HIDES[id]; UI.hideOv(h.kind === 'bed' ? 'bed' : h.kind === 'curtain' ? 'curtain' : 'wardrobe');
     noise(h.use[0], h.use[1], 1.6);
   }
-  function unhide() { player.unhide(); A.hide(); UI.hideOv(''); view.setTorch(G.light); }
+  function unhide() { if (!player.hidden) return; player.unhide(); A.hide(); UI.hideOv(''); view.setTorch(G.light); }
 
   /* ---------------- the front door ---------------- */
-  function openModal() { G.mode = 'modal'; input.enabled = false; input.release(); input.unlock(); UI.prompt(null); }
+  function openModal() { G.mode = 'modal'; input.enabled = false; input.release(); input.unlock(); UI.prompt(null); UI.marks(null); G.marks = []; }
   function closeModal() { if (G.mode !== 'modal') return; G.mode = 'play'; input.enabled = true; input.clearPressed(); input.lock(); }
   function openDoorPanel() {
     const p = G.prog;
@@ -567,7 +693,7 @@
     if (player.hidden) unhide();
     UI.hud(false); UI.clearMsgs();
     world.doorById.front.open = true;
-    A.chase(false); A.drone(false); A.heartbeat(0); A.wind(); A.door(undefined, undefined, true);
+    A.chase(false); A.drone(false); A.heartbeat(0); A.hush(); A.wind(); A.door(undefined, undefined, true);
     view.setTorch(G.light);
   }
   function escapeStep(dt) {
@@ -587,7 +713,7 @@
     G.mode = 'cure'; G.cure = { t: 0, at: 0, step: 0 }; input.enabled = false; input.release(); input.unlock();
     UI.hud(false); UI.clearMsgs(); UI.cine('', true); $('cineSkip').style.display = 'none';
     view.setItem('teaCup', true); p.teaServed = true; view.setTorch(false);
-    A.chase(false); A.heartbeat(0); A.bells();
+    A.chase(false); A.heartbeat(0); A.hush(); A.bells();
     world.doors.forEach(d => { if (!d.front) d.open = true; });
     mansur.summon(SLV.DINNER_STAND[0], SLV.DINNER_STAND[1]);
     G.shot = { cam: [13.5, 1.45, 20.5, Math.PI + 0.92, 0.0], sway: 0.1, live: true }; G.shotT = 0;
@@ -601,11 +727,11 @@
     G.shot.m = { x: mansur.x, z: mansur.z, ang: far ? mansur.ang : -Math.PI / 2, state: 'idle', moving: far && mansur.moving, speed: mansur.speed, pose: c.step >= 1 && c.step < 3 ? 'drink' : c.step >= 3 ? 'calm' : undefined, utensils: c.step < 1, hearts: c.step < 3, lookAt: c.step >= 3 };
     if (far) { if (c.step === 0 && c.t > 3.5 && !c.said) { c.said = true; UI.cine('Шаги. Он идёт на запах.'); } return; }
     const t = c.t - c.at;
-    if (c.step === 0 && t > 0.6) { c.step = 1; UI.cine('— Чай?.. С лимоном и мёдом… Так заваривает только она.'); A.sip(); A.say(SLV.TEXT.lines.tea[0], 1); }
-    if (c.step === 1 && t > 4.6) { c.step = 2; A.sip(); UI.cine('Он сделал глоток. Потом ещё один.'); }
-    if (c.step === 2 && t > 8) { c.step = 3; A.thud(); A.musicBox(false, true); UI.cine('— Жаным?.. А почему я с вилкой? И что это за слюнявчик?!'); }
-    if (c.step === 3 && t > 12.5) { c.step = 4; $('fade').style.opacity = '1'; }
-    if (c.step === 4 && t > 14.6) {
+    if (c.step === 0 && t > 0.6) { c.step = 1; UI.cine('— Чем это пахнет?.. Чай? Она заварила мне чай?..'); A.sip(); say('tea', { force: true, quiet: true, ear: true }); }
+    if (c.step === 1 && t > 5.0) { c.step = 2; A.sip(); UI.cine('Он сделал глоток. Потом ещё один.'); }
+    if (c.step === 2 && t > 8) { c.step = 3; A.thud(); A.musicBox(false, true); UI.cine('— Жаным?.. А почему я с вилкой? И что это за слюнявчик?!'); say('cure', { force: true, quiet: true, ear: true }); }
+    if (c.step === 3 && t > 13) { c.step = 4; $('fade').style.opacity = '1'; }
+    if (c.step === 4 && t > 15.1) {
       c.step = 5; $('cineSkip').style.display = '';
       const p = G.prog, perfect = SLV.NOTES.every(n => p.answers[n.id] && p.answers[n.id].ok);
       ending(perfect ? 'perfect' : 'true'); setTimeout(() => { $('fade').style.opacity = '0'; }, 300);
@@ -629,16 +755,16 @@
     G.prog.caught = (G.prog.caught || 0) + 1;
     A.chase(false); A.heartbeat(0); A.hush(); A.jumpscare();
     UI.prompt(null); UI.busy(null); UI.hud(false); UI.vignette(0.85); UI.flash();
-    view.scareLight.intensity = 1.5; view.setTorch(false);
-    try { if (navigator.vibrate) navigator.vibrate([80, 40, 160]); } catch (e) { /* no vibration */ }
-    setTimeout(() => { if (G.mode === 'caught') { $('am').classList.add('on'); A.say(SLV.pick(SLV.TEXT.lines.caught), 1); } }, 420);
+    view.setTorch(false); view.setScare(1); view.hand.show = 0;
+    buzz([80, 40, 160]);
+    setTimeout(() => { if (G.mode === 'caught') { $('am').classList.add('on'); say('caught', { force: true, quiet: true, ear: true }); } }, 420);
   }
   function caughtStep(dt) {
     G.cT += dt;
     const z = 1 + Math.min(1, G.cT / 0.35) * 0.55 + Math.sin(G.cT * 30) * 0.02;
     view.camera.zoom = z; view.camera.updateProjectionMatrix();
-    if (G.cT > 1.7) $('black').style.opacity = '1';
-    if (G.cT > 2.3 && !G.cDone) {
+    if (G.cT > 2.0) $('black').style.opacity = '1';
+    if (G.cT > 2.6 && !G.cDone) {
       G.cDone = true; G.mExtra = null;
       const p = G.prog;
       if (p.night >= SLV.NIGHTS) { resetFx(); ending('bad'); }
@@ -670,28 +796,68 @@
   };
   function ending(kind) {
     G.mode = 'ending'; input.enabled = false; input.release(); input.unlock(); UI.hud(false); UI.clearMsgs(); UI.cine('', false); $('rotate').classList.remove('on');
+    $('am').classList.remove('on'); $('black').style.opacity = '0'; view.hand.show = 0;
     G.endings[kind] = 1; if (kind === 'perfect') G.endings['true'] = 1; store.set('slv_end', G.endings); store.del('slv_save');
     A.stopAll(); A.hush();
     const S = SHOTS[kind]; G.shot = S; G.shotT = 0; G.mExtra = null;
     world.doorById.front.open = !!S.door; if (S.door) world.doorById.front.anim = 1;
     view.setTorch(false); view.setItem('teaCup', kind === 'true' || kind === 'perfect'); UI.vignette(S.red ? 0.5 : 0);
-    view.scareLight.intensity = 0; view.camera.zoom = 1; view.camera.updateProjectionMatrix();
+    view.setScare(0); view.camera.zoom = 1; view.camera.updateProjectionMatrix();
     UI.ending(Object.assign({}, ENDINGS[kind]));
     if (kind !== 'bad') setTimeout(() => A.musicBox(false, true), 500);
   }
 
   /* ---------------- HUD ---------------- */
+  const plural = (n, a, b, c) => (n % 10 === 1 && n % 100 !== 11 ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
+  function chips() {
+    const p = G.prog, out = [];
+    if (!p.phone) return out;
+    if (p.key && !p.padlock) out.push('Ключ');
+    if (p.cutters && !p.chain) out.push('Кусачки');
+    if (!p.code && SLV.NOTES.some(n => p.digits[n.id])) out.push('Код ' + SLV.NOTES.map(n => (p.digits[n.id] ? n.digit : '_')).join(' '));
+    const np = SLV.DIARY.filter(d => p.pages[d.id]).length; if (np) out.push('Дневник ' + np + '/6');
+    if (!p.teaReady) for (const k in SLV.INGR) if (p.ingr[k]) out.push(k === 'tea' ? 'Чай' : SLV.INGR[k]);
+    if (p.teaReady) out.push('Чай-противоядие');
+    if (G.haveCake) out.push('Торт');
+    return out;
+  }
+  // the next sensible thing to do, in one line
+  function objective() {
+    const p = G.prog;
+    if (!p.phone) return 'Найди телефон: он на тумбочке у кровати';
+    if (p.teaReady) return 'Отнеси чай в столовую и поставь на стол';
+    if (canBrew()) return 'Завари противоядие: чайник на кухне';
+    const nd = SLV.NOTES.filter(n => p.digits[n.id]).length, np = SLV.DIARY.filter(d => p.pages[d.id]).length, need = [];
+    if (!p.padlock && !p.key) need.push('ключ');
+    if (!p.chain && !p.cutters) need.push('кусачки');
+    if (!p.code && nd < 4) need.push((4 - nd) + ' ' + plural(4 - nd, 'цифра', 'цифры', 'цифр') + ' кода');
+    if (!need.length) return 'Всё для побега есть — иди к входной двери';
+    if (p.recipe) { const miss = Object.keys(SLV.INGR).filter(k => !p.ingr[k]).map(k => (k === 'tea' ? 'чай' : SLV.INGR[k].toLowerCase())); if (miss.length) return 'Для противоядия найди: ' + miss.join(', ') + '. Или готовь побег'; }
+    if (!p.key && !p.cutters && !nd && !np) return 'Обыщи дом: записки, комоды, коробки. Точки показывают, что можно открыть';
+    return 'Для побега нужно: ' + need.join(', ') + (np < 6 ? '. Дневник: ' + np + ' из 6' : '');
+  }
+  function awareness() {
+    const st = mansur.state;
+    if (st === 'chase') return ['chase', 'Погоня! Беги и прячься'];
+    if (st === 'gotoCake' || st === 'eat') return ['cake', 'Отвлёкся на торт'];
+    if (mansur.sees && mansur.notice > 0.02) return ['see', 'Он тебя замечает!', mansur.notice / mansur.d.notice];
+    if (st === 'investigate') return ['sus', 'Услышал шум — идёт проверить'];
+    if (st === 'search') return ['sus', mansur.checking ? 'Проверяет укрытие' : 'Ищет тебя'];
+    return [null];
+  }
   function refreshHud(force) {
-    const p = G.prog, sigT = [p.phone, p.key, p.cutters, p.padlock, p.chain, p.code, JSON.stringify(p.digits), JSON.stringify(p.pages), JSON.stringify(p.ingr), p.recipe, p.teaReady, G.haveCake, G.tasksMini].join('|');
-    if (force || sigT !== G.sig.tasks) { G.sig.tasks = sigT; UI.tasks(p, G.haveCake, G.tasksMini); }
-    const sigB = [p.phone, G.light, G.haveCake, player.crouch, !!player.hidden].join('|');
-    if (force || sigB !== G.sig.btn) { G.sig.btn = sigB; UI.mbtns({ phone: p.phone, light: G.light, cake: G.haveCake, crouch: player.crouch, hidden: !!player.hidden }); }
+    const p = G.prog;
+    if (force) { UI.inv(chips()); UI.goal(objective()); UI.tasks(p, G.tasksOpen); }
+    const sigB = [p.phone, G.light, G.haveCake, player.crouch, !!player.hidden, input.runOn].join('|');
+    if (force || sigB !== G.sig.btn) { G.sig.btn = sigB; UI.mbtns({ phone: p.phone, light: G.light, cake: G.haveCake, crouch: player.crouch, hidden: !!player.hidden, run: input.runOn }); }
     const d = Math.hypot(mansur.x - player.x, mansur.z - player.z), k = clamp(1 - d / 12, 0, 1);
     const chase = mansur.state === 'chase';
     const kb = Math.round(k * 50) / 50; if (force || kb !== G.sig.br) { G.sig.br = kb; UI.bracelet(kb); }
     UI.vignette(chase ? 0.5 + 0.18 * Math.sin(G.t * 9) : k * 0.32);
     A.heartbeat(chase ? 1 : (d < 9 && mansur.state !== 'grace' ? (1 - d / 9) * 0.8 : 0));
     UI.stamina(player.stamina, player.stamina < 99.5, player.exhausted);
+    const aw = awareness(); UI.aware(aw[0], aw[1], aw[2]);
+    if (aw[0] === 'sus' || aw[0] === 'see') once('eye');
   }
 
   /* ---------------- hot reload state & debug ---------------- */
@@ -701,7 +867,7 @@
   }
   function debugApi() {
     window.SLVD = {
-      G, get world() { return world; }, get view() { return view; }, get player() { return player; }, get mansur() { return mansur; }, input,
+      G, gov, get world() { return world; }, get view() { return view; }, get player() { return player; }, get mansur() { return mansur; }, input,
       quick(diff, night) { A.title(false); G.prog = newProg(diff || 'easy'); startNight(night || 1); enterPlay(); },
       tp(x, z, yaw, pitch) { player.x = x; player.z = z; if (yaw !== undefined) player.yaw = yaw; if (pitch !== undefined) player.pitch = pitch; },
       give(k) { G.prog[k] = true; view.setItem(k, true); if (k === 'phone') { G.light = true; view.setTorch(true); } refreshHud(true); },
@@ -709,6 +875,9 @@
       render() { render(1 / 30); },
       target() { const t = findTarget(); return t ? t.label : null; },
       act() { const t = findTarget(); if (t) t.act(); return t ? t.label : null; },
+      tap(x, y) { return tapAt(x, y); },
+      marks() { return G.marks.map(m => ({ x: Math.round(m.x), y: Math.round(m.y), pr: Math.round(m.pr), label: m.c.label, hot: m.hot })); },
+      say(cat, o) { say(cat, o); }, quality, objective, chips, awareness,
       door() { openDoorPanel(); }, escape() { startEscape(); }, caught() { caught(); }, cure() { startCure(); }, ending, pause, resume, showTitle, newGame, splash, startCine,
       state() { return { mode: G.mode, night: G.prog && G.prog.night, m: [mansur.x.toFixed(2), mansur.z.toFixed(2), mansur.state], p: [player.x.toFixed(2), player.z.toFixed(2)] }; }
     };

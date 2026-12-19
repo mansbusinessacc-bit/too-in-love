@@ -26,7 +26,7 @@
     $('mb').classList.toggle('on', !!on && !!touch);
     $('touch').classList.toggle('on', !!on);
     $('prompt').querySelector('kbd').style.display = touch ? 'none' : '';
-    if (!on) { UI.prompt(null); UI.busy(null); $('hideOv').className = ''; }
+    if (!on) { UI.prompt(null); UI.busy(null); UI.marks(null); UI.aware(null); $('hideOv').className = ''; }
   };
   UI.setNight = function (n, total) {
     $('nightTxt').textContent = 'Ночь ' + n;
@@ -34,24 +34,60 @@
     for (let i = 1; i <= total; i++) s += '<svg viewBox="0 0 20 20"><path d="' + HEART + '" fill="' + (i < n ? '#4a3540' : '#ff2d55') + '"/></svg>';
     $('lives').innerHTML = s;
   };
-  UI.tasks = function (p, cake, mini) {
-    const t = $('tasks'); t.textContent = '';
-    if (!p.phone) { t.appendChild(el('div', 'h', 'Найди телефон')); t.appendChild(el('div', 'row', 'Он на тумбочке у кровати')); return; }
+  // the full list of both routes, shown when the goal line is tapped
+  UI.tasks = function (p, open) {
+    const t = $('tasks'); t.textContent = ''; t.classList.toggle('on', !!open && !!p.phone); $('goal').classList.toggle('open', !!open && !!p.phone);
+    if (!p.phone) return;
     const row = (ok, txt) => { t.appendChild(el('div', 'row' + (ok ? ' ok' : ''), (ok ? '✓ ' : '○ ') + txt)); };
-    t.appendChild(el('div', 'h', 'Путь 1: сбежать'));
-    row(p.padlock, 'Замок' + (p.padlock ? ' открыт' : p.key ? ': ключ есть' : ': нужен ключ'));
-    row(p.code, 'Код' + (p.code ? ' введён' : ': ' + SLV.NOTES.map(n => p.digits[n.id] ? n.digit : '_').join(' ')));
-    row(p.chain, 'Цепочка' + (p.chain ? ' снята' : p.cutters ? ': кусачки есть' : ': нужны кусачки'));
+    t.appendChild(el('div', 'h', 'Путь 1: сбежать через входную дверь'));
+    row(p.padlock, 'Замок' + (p.padlock ? ' открыт' : p.key ? ': ключ есть' : ': нужен ключ (шкатулка)'));
+    row(p.code, 'Код' + (p.code ? ' введён' : ': ' + SLV.NOTES.map(n => p.digits[n.id] ? n.digit : '_').join(' ') + ' (записки)'));
+    row(p.chain, 'Цепочка' + (p.chain ? ' снята' : p.cutters ? ': кусачки есть' : ': нужны кусачки (кладовка)'));
     const np = SLV.DIARY.filter(d => p.pages[d.id]).length;
-    t.appendChild(el('div', 'h', 'Путь 2: вылечить'));
-    row(np === 6, 'Дневник: ' + np + ' из 6');
+    t.appendChild(el('div', 'h', 'Путь 2: вылечить Мансура'));
+    row(np === 6, 'Дневник: ' + np + ' из 6 страниц');
     if (p.recipe) {
-      if (p.teaReady) row(false, 'Поставь чай на стол в столовой');
-      else if (p.ingr.tea && p.ingr.lemon && p.ingr.honey) row(false, 'Завари чай на кухне');
-      else row(false, 'Найди: ' + Object.keys(SLV.INGR).map(k => (p.ingr[k] ? '✓' : '') + SLV.INGR[k].toLowerCase().replace('пакетик чая', 'чай')).join(', '));
+      const all = p.ingr.tea && p.ingr.lemon && p.ingr.honey;
+      row(all, 'Чай, лимон, мёд' + (all ? '' : ': ' + Object.keys(SLV.INGR).filter(k => p.ingr[k]).length + ' из 3'));
+      row(p.teaReady, 'Заварить на кухне');
+      row(false, 'Поставить на стол в столовой');
+    } else row(false, 'Рецепт противоядия — на одной из страниц');
+  };
+  // what she carries, as small labels
+  let invSig = '';
+  UI.inv = function (list) {
+    const sig = list.join('|'); if (sig === invSig) return;
+    const old = invSig ? invSig.split('|') : []; invSig = sig;
+    const box = $('inv'); box.textContent = '';
+    list.forEach(t => { const c = el('span', old.indexOf(t) < 0 ? 'new' : '', t); box.appendChild(c); });
+  };
+  UI.goal = function (text) { const g = $('goalTxt'); if (g.textContent !== text) g.textContent = text; };
+  // what Mansur is doing: null | sus | see | chase | cake
+  let awareSig = '';
+  UI.aware = function (kind, text, fill) {
+    const a = $('aware'), sig = (kind || '') + '|' + (text || '');
+    if (sig !== awareSig) {
+      awareSig = sig; a.className = 'pill' + (kind ? ' on ' + kind : '');
+      $('awareI').textContent = kind === 'chase' ? '!' : kind === 'see' ? '◉' : kind === 'cake' ? '♥' : '?'; $('awareTxt').textContent = text || '';
     }
-    if (cake) t.appendChild(el('div', 'row', '◆ Торт в руках'));
-    t.classList.toggle('mini', !!mini);
+    if (kind === 'see') $('awareBar').style.width = Math.round((fill || 0) * 100) + '%';
+  };
+  // dots over the things she can use: list of { x, y, hot, dim }
+  let markEls = null, markN = 0;
+  UI.marks = function (list) {
+    if (!markEls) markEls = [...$('marks').children];
+    const n = list ? Math.min(list.length, markEls.length) : 0;
+    for (let i = 0; i < n; i++) {
+      const m = list[i], e = markEls[i];
+      e.style.transform = 'translate(' + m.x.toFixed(1) + 'px,' + m.y.toFixed(1) + 'px)';
+      const cls = 'on' + (m.hot ? ' hot' : m.dim ? ' dim' : ''); if (e.className !== cls) e.className = cls;
+    }
+    for (let i = n; i < markN; i++) markEls[i].className = '';
+    markN = n;
+  };
+  UI.ripple = function (x, y) {
+    const r = $('ripple'); r.style.left = x.toFixed(0) + 'px'; r.style.top = y.toFixed(0) + 'px';
+    r.classList.remove('go'); void r.offsetWidth; r.classList.add('go');
   };
   UI.busy = function (k, label) {
     const b = $('busy'); if (k === null) { b.classList.remove('on'); return; }
@@ -81,9 +117,10 @@
   };
   UI.prompt = function (label, touch) {
     const p = $('prompt');
-    if (!label) { p.classList.remove('on'); $('cross').classList.remove('on'); $('bAct').disabled = true; $('bActTxt').textContent = 'Действие'; return; }
+    if (!label) { if (UI.promptTxt !== null) { UI.promptTxt = null; p.classList.remove('on'); $('cross').classList.remove('on'); $('bAct').disabled = true; $('bActTxt').textContent = 'Действие'; } return; }
+    if (UI.promptTxt === label) return; UI.promptTxt = label;
     p.querySelector('span').textContent = label; p.classList.add('on'); $('cross').classList.add('on');
-    $('bAct').disabled = false; $('bActTxt').textContent = label.split(' ')[0];
+    const w = label.split(' ')[0]; $('bAct').disabled = false; $('bActTxt').textContent = w; $('bActTxt').style.fontSize = w.length > 8 ? '11px' : '';
   };
   UI.sub = function (who, text, dur) {
     const s = $('sub'); s.textContent = '';
@@ -98,7 +135,7 @@
     if (toastT > 0 && (toastT -= dt) <= 0) $('toast').classList.remove('on');
     if (flashT > 0 && (flashT -= dt) <= 0) { const f = $('flash'); f.style.transition = 'opacity .6s'; f.style.opacity = '0'; }
     if (hintT > 0) { if ((hintT -= dt) <= 0) $('hint').classList.remove('on'); }
-    else if (hintQ.length && !UI.isOn('modal')) { $('hint').textContent = hintQ.shift(); $('hint').classList.add('on'); hintT = 5; }
+    else if (hintQ.length && !UI.isOn('modal')) { const h = hintQ.shift(); $('hint').textContent = h; $('hint').classList.add('on'); hintT = Math.max(4.5, Math.min(9, 2 + h.length * 0.06)); }
   };
   UI.clearMsgs = function () { subT = toastT = hintT = 0; hintQ = []; ['sub', 'toast', 'hint'].forEach(i => $(i).classList.remove('on')); };
   UI.bracelet = function (k) {
@@ -111,7 +148,7 @@
   UI.hideOv = function (kind) { $('hideOv').className = kind || ''; };
   UI.mbtns = function (o) {
     $('bTorch').hidden = !o.phone; $('bTorch').classList.toggle('on', !!o.light);
-    $('bCake').hidden = !o.cake; $('bCrouch').classList.toggle('on', !!o.crouch);
+    $('bCake').hidden = !o.cake; $('bCrouch').classList.toggle('on', !!o.crouch); $('bRun').classList.toggle('on', !!o.run);
     $('bCrouch').lastChild.textContent = o.hidden ? 'Присесть' : o.crouch ? 'Встать' : 'Присесть';
   };
 
@@ -202,11 +239,5 @@
     const e = $('ends'); e.textContent = '';
     e.appendChild(el('div', '', 'Концовки:'));
     [['good', 'Побег'], ['true', 'Вместе'], ['perfect', 'Идеальная пара'], ['bad', 'Съедена']].forEach(([k, n]) => e.appendChild(el('span', got[k] ? 'got' : '', got[k] ? n : '???')));
-  };
-  UI.grain = function () {
-    const c = document.createElement('canvas'); c.width = c.height = 128;
-    const g = c.getContext('2d'), id = g.createImageData(128, 128);
-    for (let i = 0; i < id.data.length; i += 4) { const v = Math.random() * 255; id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = 255; }
-    g.putImageData(id, 0, 0); $('grain').style.backgroundImage = 'url(' + c.toDataURL() + ')';
   };
 })();

@@ -8,11 +8,13 @@
   const UI = '"Rubik", "Segoe UI", Arial, sans-serif';
   TX.HAND = HAND; TX.UI = UI;
 
-  const cv = TX.cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  // every texture is drawn at twice its logical size, so surfaces stay sharp up close
+  const SS = TX.SS = 2;
+  const cv = TX.cv = (w, h) => { const c = document.createElement('canvas'); c.width = w * SS; c.height = h * SS; c.getContext('2d').scale(SS, SS); return c; };
   const X = c => c.getContext('2d');
 
   function speckle(g, w, h, amt, seed) {
-    const id = g.getImageData(0, 0, w, h), d = id.data, r = R(seed || 7);
+    const id = g.getImageData(0, 0, g.canvas.width, g.canvas.height), d = id.data, r = R(seed || 7);
     for (let i = 0; i < d.length; i += 4) { const n = (r() - 0.5) * amt; d[i] += n; d[i + 1] += n; d[i + 2] += n; }
     g.putImageData(id, 0, 0);
   }
@@ -184,10 +186,18 @@
     return c;
   };
   TX.ceiling = function () {
+    // plain plaster in square panels: it has to read as a ceiling, not as a sky
     const c = cv(256, 256), g = X(c), r = R(77);
-    g.fillStyle = '#cfc9be'; g.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 90; i++) { g.fillStyle = r() < 0.7 ? 'rgba(90,70,40,.05)' : 'rgba(255,255,255,.06)'; g.beginPath(); g.arc(r() * 256, r() * 256, 4 + r() * 26, 0, 7); g.fill(); }
-    speckle(g, 256, 256, 10, 4);
+    g.fillStyle = '#cdc7bc'; g.fillRect(0, 0, 256, 256);
+    for (const [ox, oy] of [[0, 0], [128, 0], [0, 128], [128, 128]]) {
+      const gr = g.createRadialGradient(ox + 64, oy + 64, 20, ox + 64, oy + 64, 96);
+      gr.addColorStop(0, 'rgba(255,255,255,.05)'); gr.addColorStop(1, 'rgba(60,50,40,.06)'); g.fillStyle = gr; g.fillRect(ox, oy, 128, 128);
+      g.fillStyle = 'rgba(40,32,26,.3)'; g.fillRect(ox, oy, 128, 1.5); g.fillRect(ox, oy, 1.5, 128);
+      g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(ox + 1.5, oy + 1.5, 126, 1); g.fillRect(ox + 1.5, oy + 1.5, 1, 126);
+    }
+    g.strokeStyle = 'rgba(60,48,38,.16)'; g.lineWidth = 0.7;
+    for (let i = 0; i < 3; i++) { let x = r() * 256, y = r() * 256; g.beginPath(); g.moveTo(x, y); for (let k = 0; k < 5; k++) { x += (r() - 0.5) * 26; y += 6 + r() * 12; g.lineTo(x, y); } g.stroke(); }
+    speckle(g, 256, 256, 8, 4);
     return c;
   };
 
@@ -247,7 +257,7 @@
   };
   TX.drawers = function () {
     const c = cv(128, 128), g = X(c);
-    g.drawImage(TX.wood(), 0, 0);
+    g.drawImage(TX.wood(), 0, 0, 128, 128);
     for (let i = 0; i < 3; i++) {
       const y = 6 + i * 40; g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(6, y, 116, 36);
       g.fillStyle = 'rgba(255,255,255,.22)'; g.fillRect(6, y, 116, 2); g.fillStyle = 'rgba(0,0,0,.4)'; g.fillRect(6, y + 34, 116, 2);
@@ -284,9 +294,16 @@
   };
   TX.cabinet = function () {
     const c = cv(128, 128), g = X(c);
-    g.drawImage(TX.wood(), 0, 0);
-    for (const x of [4, 66]) { g.fillStyle = 'rgba(0,0,0,.15)'; g.fillRect(x, 6, 58, 116); g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(x, 6, 58, 2); g.fillStyle = 'rgba(0,0,0,.4)'; g.fillRect(x, 120, 58, 2); }
-    g.fillStyle = '#9aa0a8'; g.fillRect(56, 20, 3, 20); g.fillRect(70, 20, 3, 20);
+    g.fillStyle = '#d9d4c8'; g.fillRect(0, 0, 128, 128);
+    for (const x of [3, 66]) {
+      g.fillStyle = '#e6e1d6'; rr(g, x, 4, 59, 120, 3); g.fill();                           // the door
+      g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1; rr(g, x, 4, 59, 120, 3); g.stroke();
+      g.fillStyle = '#d3cdc0'; rr(g, x + 9, 14, 41, 100, 2); g.fill();                        // its sunk panel
+      g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(x + 9, 14, 41, 2); g.fillRect(x + 9, 14, 2, 100);
+      g.fillStyle = 'rgba(255,255,255,.5)'; g.fillRect(x + 9, 112, 41, 2); g.fillRect(x + 48, 14, 2, 100);
+    }
+    for (const x of [55, 70]) { g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(x + 1, 52, 3, 26); g.fillStyle = '#b9bec6'; g.fillRect(x, 50, 3, 26); g.fillStyle = '#eef0f3'; g.fillRect(x, 50, 1, 26); }
+    speckle(g, 128, 128, 7, 21);
     return c;
   };
   TX.stone = function () {
@@ -563,4 +580,68 @@
     return c;
   };
 
+
+  /* ---------------- version 3: clothes, clock, runner ---------------- */
+  TX.jacket = function () {
+    const c = cv(256, 256), g = X(c), r = R(61);
+    g.fillStyle = '#272022'; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 500; i++) { g.fillStyle = r() < 0.5 ? 'rgba(255,255,255,.035)' : 'rgba(0,0,0,.12)'; g.beginPath(); g.ellipse(r() * 256, r() * 256, 2 + r() * 9, 1 + r() * 4, r() * 3, 0, 7); g.fill(); }
+    // the open front (u = 0.5): a light tee between two zipper edges
+    g.fillStyle = '#e9e4dc'; g.beginPath(); g.moveTo(110, 0); g.lineTo(146, 0); g.lineTo(140, 256); g.lineTo(116, 256); g.fill();
+    g.fillStyle = 'rgba(0,0,0,.14)'; for (let y = 10; y < 256; y += 9) g.fillRect(116, y, 24, 1);
+    for (const [x0, x1] of [[110, 116], [146, 140]]) {
+      g.strokeStyle = '#0d0a0b'; g.lineWidth = 5; g.beginPath(); g.moveTo(x0, 0); g.lineTo(x1, 256); g.stroke();
+      g.strokeStyle = '#b8bcc2'; g.lineWidth = 1.5; g.setLineDash([2, 2]); g.beginPath(); g.moveTo(x0, 0); g.lineTo(x1, 256); g.stroke(); g.setLineDash([]);
+    }
+    // lapels, pockets, seams, hem
+    g.fillStyle = '#3a3033'; for (const s of [-1, 1]) { g.beginPath(); g.moveTo(128 + s * 18, 0); g.lineTo(128 + s * 52, 6); g.lineTo(128 + s * 40, 96); g.lineTo(128 + s * 14, 110); g.closePath(); g.fill(); }
+    g.strokeStyle = '#0d0a0b'; g.lineWidth = 2.5;
+    for (const s of [-1, 1]) { g.beginPath(); g.moveTo(128 + s * 34, 168); g.lineTo(128 + s * 70, 158); g.stroke(); g.beginPath(); g.moveTo(128 + s * 92, 0); g.lineTo(128 + s * 92, 256); g.stroke(); }
+    g.strokeStyle = 'rgba(255,255,255,.1)'; g.lineWidth = 1; for (const s of [-1, 1]) { g.beginPath(); g.moveTo(128 + s * 34, 171); g.lineTo(128 + s * 70, 161); g.stroke(); }
+    g.fillStyle = '#171214'; g.fillRect(0, 236, 256, 20); g.fillStyle = 'rgba(255,255,255,.06)'; for (let x = 0; x < 256; x += 5) g.fillRect(x, 236, 2, 20);
+    g.fillStyle = '#e9e4dc'; g.fillRect(116, 236, 24, 20);
+    speckle(g, 256, 256, 10, 61);
+    return c;
+  };
+  TX.leather = function () {
+    const c = cv(64, 64), g = X(c), r = R(62);
+    g.fillStyle = '#272022'; g.fillRect(0, 0, 64, 64);
+    for (let i = 0; i < 90; i++) { g.fillStyle = r() < 0.5 ? 'rgba(255,255,255,.04)' : 'rgba(0,0,0,.14)'; g.beginPath(); g.ellipse(r() * 64, r() * 64, 2 + r() * 7, 1 + r() * 3, r() * 3, 0, 7); g.fill(); }
+    g.strokeStyle = 'rgba(0,0,0,.35)'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(32, 0); g.lineTo(32, 64); g.stroke();
+    speckle(g, 64, 64, 10, 62);
+    return c;
+  };
+  TX.denim = function () {
+    const c = cv(64, 128), g = X(c);
+    g.fillStyle = '#2f4d7e'; g.fillRect(0, 0, 64, 128);
+    g.strokeStyle = 'rgba(255,255,255,.07)'; g.lineWidth = 0.6; for (let i = -128; i < 64; i += 3) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 128, 128); g.stroke(); }
+    const gr = g.createLinearGradient(0, 0, 64, 0); gr.addColorStop(0, 'rgba(0,0,0,.3)'); gr.addColorStop(0.5, 'rgba(160,190,235,.16)'); gr.addColorStop(1, 'rgba(0,0,0,.3)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 128);
+    g.strokeStyle = 'rgba(214,168,90,.55)'; g.lineWidth = 1; g.setLineDash([3, 2]); g.beginPath(); g.moveTo(3, 0); g.lineTo(3, 128); g.stroke(); g.setLineDash([]);
+    speckle(g, 64, 128, 16, 63);
+    return c;
+  };
+  TX.clockFace = function () {
+    const c = cv(128, 128), g = X(c);
+    g.fillStyle = '#efe6cf'; g.fillRect(0, 0, 128, 128);
+    g.strokeStyle = '#3a2a18'; g.lineWidth = 4; g.beginPath(); g.arc(64, 64, 56, 0, 7); g.stroke();
+    g.fillStyle = '#3a2a18'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.font = '700 13px ' + UI;
+    ['XII', 'III', 'VI', 'IX'].forEach((t, i) => g.fillText(t, 64 + Math.sin(i * Math.PI / 2) * 42, 64 - Math.cos(i * Math.PI / 2) * 42));
+    for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; g.beginPath(); g.arc(64 + Math.sin(a) * 51, 64 - Math.cos(a) * 51, i % 3 ? 1.6 : 0, 0, 7); g.fill(); }
+    g.lineCap = 'round'; g.lineWidth = 4; g.beginPath(); g.moveTo(64, 64); g.lineTo(62, 34); g.stroke();      // almost midnight
+    g.lineWidth = 2.5; g.beginPath(); g.moveTo(64, 64); g.lineTo(60, 18); g.stroke();
+    g.fillStyle = '#b0122a'; g.beginPath(); g.arc(64, 64, 4, 0, 7); g.fill();
+    speckle(g, 128, 128, 10, 64);
+    return c;
+  };
+  TX.runner = function () {
+    const c = cv(128, 64), g = X(c);
+    g.fillStyle = '#5a1420'; g.fillRect(0, 0, 128, 64);
+    g.fillStyle = '#c9a54a'; g.fillRect(0, 4, 128, 3); g.fillRect(0, 57, 128, 3);
+    g.fillStyle = '#1f3a6a'; g.fillRect(0, 9, 128, 5); g.fillRect(0, 50, 128, 5);
+    g.fillStyle = '#c9a54a'; for (const x of [32, 96]) { g.beginPath(); g.moveTo(x, 20); g.lineTo(x + 18, 32); g.lineTo(x, 44); g.lineTo(x - 18, 32); g.closePath(); g.fill(); }
+    g.fillStyle = '#5a1420'; for (const x of [32, 96]) { g.beginPath(); g.moveTo(x, 26); g.lineTo(x + 9, 32); g.lineTo(x, 38); g.lineTo(x - 9, 32); g.closePath(); g.fill(); }
+    g.fillStyle = '#1f3a6a'; for (const x of [0, 64, 128]) { g.beginPath(); g.arc(x, 32, 5, 0, 7); g.fill(); }
+    speckle(g, 128, 64, 22, 65);
+    return c;
+  };
 })();
